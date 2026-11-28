@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MEMORA — Interactive Demo Video Simulator</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    .wave-bar { transition: height 0.15s ease; }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen p-4 md:p-8 font-sans">
+  <div class="max-w-5xl mx-auto space-y-6">
+
+    <!-- Header bar -->
+    <header class="flex flex-col md:flex-row items-start md:items-center justify-between border-b border-slate-800 pb-4 gap-4">
+      <div>
+        <div class="flex items-center gap-3">
+          <span class="px-2.5 py-1 text-xs font-bold tracking-wider uppercase bg-indigo-500/20 text-indigo-400 rounded-full border border-indigo-500/30">Interactive Demo Showcase</span>
+          <span class="text-xs text-slate-400">Live Video Simulator</span>
+        </div>
+        <h1 class="text-2xl md:text-3xl font-extrabold tracking-tight mt-1 text-white">MEMORA Product & AI Demo</h1>
+        <p class="text-sm text-slate-400">Preserving family heritage through emotionally adaptive, source-grounded AI.</p>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <button id="playBtn" onclick="togglePlay()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-medium rounded-lg text-sm transition-all flex items-center gap-2 shadow-lg shadow-indigo-600/30">
+          <span id="playIcon">▶</span>
+          <span id="playText">Auto-Play Demo</span>
+        </button>
+        <button onclick="restartDemo()" class="px-3 py-2 bg-slate-900 border border-slate-800 hover:bg-slate-800 text-sm rounded-lg text-gray-300">
+          ↺ Restart
+        </button>
+      </div>
+    </header>
+
+    <!-- Video Stage / Screen Container -->
+    <div class="relative bg-slate-900/90 border border-slate-800 rounded-2xl overflow-hidden shadow-2xl aspect-[16/9] flex flex-col justify-between p-6 md:p-8">
+
+      <!-- Scene Progress Bar -->
+      <div class="grid grid-cols-4 gap-2 mb-4">
+        <div class="h-1.5 rounded-full bg-slate-800 overflow-hidden">
+          <div id="prog-0" class="h-full bg-indigo-500 transition-all duration-300 w-0"></div>
+        </div>
+        <div class="h-1.5 rounded-full bg-slate-800 overflow-hidden">
+          <div id="prog-1" class="h-full bg-indigo-500 transition-all duration-300 w-0"></div>
+        </div>
+        <div class="h-1.5 rounded-full bg-slate-800 overflow-hidden">
+          <div id="prog-2" class="h-full bg-indigo-500 transition-all duration-300 w-0"></div>
+        </div>
+        <div class="h-1.5 rounded-full bg-slate-800 overflow-hidden">
+          <div id="prog-3" class="h-full bg-indigo-500 transition-all duration-300 w-0"></div>
+        </div>
+      </div>
+
+      <!-- SCENE 0: The Problem & Vision -->
+      <div id="scene-0" class="scene flex-1 flex flex-col justify-center items-center text-center space-y-4 transition-opacity duration-500">
+        <div class="w-16 h-16 rounded-2xl bg-indigo-500/10 border border-indigo-500/30 flex items-center justify-center text-3xl">
+          ⏳
+        </div>
+        <div class="max-w-xl space-y-2">
+          <span class="text-xs uppercase tracking-widest text-indigo-400 font-semibold">Scene 1 · The Challenge</span>
+          <h2 class="text-2xl md:text-3xl font-bold text-white">Generations of Stories Fade Away</h2>
+          <p class="text-sm md:text-base text-gray-400">Our grandparents have lived through history, built traditions, and carried unique humor. Once they are gone, their oral wisdom is lost forever.</p>
+        </div>
+        <div class="pt-2 text-xs text-indigo-300 font-mono bg-indigo-950/60 px-3 py-1.5 rounded-md border border-indigo-800/50">
+          Enter MEMORA: A living, source-grounded memory interactive archive.
+        </div>
+      </div>
+
+      <!-- SCENE 1: Ingestion & Verification -->
+      <div id="scene-1" class="scene hidden flex-1 flex flex-col justify-center items-center space-y-6 transition-opacity duration-500">
+        <div class="text-center space-y-1">
+          <span class="text-xs uppercase tracking-widest text-emerald-400 font-semibold">Scene 2 · Memory Ingestion</span>
+          <h2 class="text-xl md:text-2xl font-bold text-white">Turning Raw Audio Into Verifiable Memories</h2>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 w-full max-w-2xl">
+          <div class="bg-slate-950 border border-slate-800 p-4 rounded-xl text-left space-y-2">
+            <div class="flex items-center justify-between text-xs text-gray-400">
+              <span>Grandpa_1971_Story.mp3</span>
+              <span class="text-emerald-400 font-semibold">100% Consented</span>
+            </div>
+            <div class="flex items-center gap-1 h-8 justify-center" id="waveform">
+              <div class="wave-bar w-1 bg-emerald-500 rounded-full h-4"></div>
+              <div class="wave-bar w-1 bg-emerald-400 rounded-full h-7"></div>
+              <div class="wave-bar w-1 bg-emerald-500 rounded-full h-3"></div>
+              <div class="wave-bar w-1 bg-emerald-400 rounded-full h-6"></div>
+              <div class="wave-bar w-1 bg-emerald-500 rounded-full h-8"></div>
+              <div class="wave-bar w-1 bg-emerald-400 rounded-full h-4"></div>
+            </div>
+            <div class="text-[12px] text-gray-400 font-mono">Whisper STT: "We moved to Bangalore in 1982..."</div>
+          </div>
+
+          <div class="flex items-center justify-center text-indigo-400 text-xl font-bold">
+            ➔
+          </div>
+
+          <div class="bg-slate-950 border border-slate-800 p-4 rounded-xl text-left space-y-2">
+            <div class="text-xs text-indigo-400 font-semibold">Grounded Entity Graph</div>
+            <ul class="text-[12px] space-y-1 text-gray-300">
+              <li>📍 <strong>Event:</strong> Relocated to Bangalore</li>
+              <li>📅 <strong>Year:</strong> 1982 (Verified)</li>
+              <li>👨‍👩‍👧 <strong>People:</strong> Ramesh, Kamala</li>
+              <li>🛡️ <strong>Hallucination Risk:</strong> 0% (Strict RAG)</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <!-- SCENE 2: Emotional Affect Engine -->
+      <div id="scene-2" class="scene hidden flex-1 flex flex-col justify-center items-center space-y-6 transition-opacity duration-500">
+        <div class="text-center space-y-1">
+          <span class="text-xs uppercase tracking-widest text-amber-400 font-semibold">Scene 3 · Affective Computing</span>
+          <h2 class="text-xl md:text-2xl font-bold text-white">Dynamic Emotional State Engine</h2>
+          <p class="text-xs text-gray-400">Not canned chat. The AI tracks real-time psychological affect states.</p>
+        </div>
+
+        <div class="grid grid-cols-3 gap-3 w-full max-w-lg">
+          <div class="bg-slate-950 border border-slate-800 p-3 rounded-xl text-center">
+            <div class="text-xs text-gray-400">Valence (Fondness)</div>
+            <div class="text-2xl font-extrabold text-amber-400 mt-1" id="valVal">+0.78</div>
+            <div class="w-full bg-slate-800 h-1.5 rounded-full mt-2 overflow-hidden">
+              <div class="bg-amber-400 h-full w-[85%]"></div>
+            </div>
+          </div>
+          <div class="bg-slate-950 border border-slate-800 p-3 rounded-xl text-center">
+            <div class="text-xs text-gray-400">Arousal (Energy)</div>
+            <div class="text-2xl font-extrabold text-indigo-400 mt-1" id="arousalVal">0.45</div>
+            <div class="w-full bg-slate-800 h-1.5 rounded-full mt-2 overflow-hidden">
+              <div class="bg-indigo-400 h-full w-[45%]"></div>
+            </div>
+          </div>
+          <div class="bg-slate-950 border border-slate-800 p-3 rounded-xl text-center">
+            <div class="text-xs text-gray-400">Social Closeness</div>
+            <div class="text-2xl font-extrabold text-emerald-400 mt-1" id="closeVal">0.92</div>
+            <div class="w-full bg-slate-800 h-1.5 rounded-full mt-2 overflow-hidden">
+              <div class="bg-emerald-400 h-full w-[92%]"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="text-xs text-slate-400 font-mono bg-slate-950/80 px-4 py-2 rounded-lg border border-slate-800">
+          Prompt Modifier: "Warm, grandfatherly, fond of childhood anecdotes, gentle cadence"
+        </div>
+      </div>
+
+      <!-- SCENE 3: Multimodal Avatar Interaction -->
+      <div id="scene-3" class="scene hidden flex-1 flex flex-col md:flex-row items-center justify-center gap-6 transition-opacity duration-500">
+        <div class="relative flex flex-col items-center">
+          <div class="w-28 h-28 md:w-36 md:h-36 rounded-full border-2 border-indigo-500 p-1 relative flex items-center justify-center bg-slate-950 shadow-xl">
+            <div class="w-full h-full rounded-full bg-gradient-to-tr from-indigo-900 to-slate-800 flex items-center justify-center text-4xl">
+              👴🏽
+            </div>
+            <div class="absolute -bottom-2 bg-emerald-500 text-[10px] font-bold text-slate-950 px-2.5 py-0.5 rounded-full uppercase tracking-wider">
+              Live Avatar
+            </div>
+          </div>
+          <div class="text-xs text-gray-400 mt-3 font-semibold">Dadaji (D.B. Mohan)</div>
+        </div>
+
+        <div class="max-w-md bg-slate-950/90 border border-slate-800 p-5 rounded-2xl shadow-xl space-y-3">
+          <div class="flex items-center justify-between text-xs text-indigo-400 font-mono border-b border-slate-800 pb-2">
+            <span>Query: "Grandpa, tell me about 1982."</span>
+            <span class="text-emerald-400">Grounded in Record #104</span>
+          </div>
+          <p class="text-sm text-gray-200 leading-relaxed italic">
+            "Ah, betaji! In '82 when we reached Bangalore, the air was full of rain and gulmohar trees. Your father was just seven, running after the scooter..."
+          </p>
+          <div class="flex items-center gap-2 text-[11px] text-gray-400">
+            <span class="w-2 h-2 rounded-full bg-indigo-500 animate-ping"></span>
+            <span>Synthesizing authorized cloned voice (XTTS / ElevenLabs)</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom Player Navigation Controls -->
+      <div class="flex items-center justify-between border-t border-slate-800 pt-4 text-xs text-gray-400">
+        <div id="sceneTitle" class="font-medium text-white">Scene 1 of 4: The Vision</div>
+        <div class="flex items-center gap-2">
+          <button onclick="changeScene(-1)" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 rounded text-gray-200">◀ Prev</button>
+          <button onclick="changeScene(1)" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 rounded text-gray-200">Next ▶</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Features Overview Grid -->
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div class="bg-slate-900 border border-slate-800 p-4 rounded-xl">
+        <div class="text-indigo-400 font-bold text-sm mb-1">🧠 Grounded Fact RAG</div>
+        <p class="text-xs text-slate-400">Every story is linked to verified audio or letters. Strict confidence gating prevents hallucinating non-existent events.</p>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 p-4 rounded-xl">
+        <div class="text-amber-400 font-bold text-sm mb-1">❤️ Emotional Affect Engine</div>
+        <p class="text-xs text-slate-400">Maintains persistent valence and closeness metrics across conversations, enabling authentic empathy.</p>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 p-4 rounded-xl">
+        <div class="text-emerald-400 font-bold text-sm mb-1">🛡️ DPDP 2025 Compliant</div>
+        <p class="text-xs text-slate-400">Family-governed consent, role-based access, and instant erasure guarantees for all recordings.</p>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    let currentScene = 0;
+    const totalScenes = 4;
+    let isPlaying = false;
+    let timer = null;
+
+    const titles = [
+      "Scene 1 of 4: The Challenge & Vision",
+      "Scene 2 of 4: Grounded Memory Ingestion Pipeline",
+      "Scene 3 of 4: Dynamic Computational Affect Engine",
+      "Scene 4 of 4: 2D Live Avatar & Spatial Experience"
+    ];
+
+    function showScene(idx) {
+      document.querySelectorAll('.scene').forEach((el, i) => {
+        el.classList.add('hidden');
+        const prog = document.getElementById(`prog-${i}`);
+        if (i <= idx) prog.style.width = '100%';
+        else prog.style.width = '0%';
+      });
+
+      const target = document.getElementById(`scene-${idx}`);
+      if (target) target.classList.remove('hidden');
+      document.getElementById('sceneTitle').innerText = titles[idx];
+      currentScene = idx;
+    }
+
+    function changeScene(direction) {
+      let next = currentScene + direction;
+      if (next >= totalScenes) next = 0;
+      if (next < 0) next = totalScenes - 1;
+      showScene(next);
+    }
+
+    function togglePlay() {
+      if (isPlaying) pauseDemo();
+      else playDemo();
+    }
+
+    function playDemo() {
+      isPlaying = true;
+      document.getElementById('playIcon').innerText = '⏸';
+      document.getElementById('playText').innerText = 'Pause';
+      stepPlay();
+    }
+
+    function pauseDemo() {
+      isPlaying = false;
+      clearTimeout(timer);
+      document.getElementById('playIcon').innerText = '▶';
+      document.getElementById('playText').innerText = 'Auto-Play';
+    }
+
+    function restartDemo() {
+      pauseDemo();
+      showScene(0);
+      playDemo();
+    }
+
+    function stepPlay() {
+      if (!isPlaying) return;
+      timer = setTimeout(() => {
+        currentScene++;
+        if (currentScene >= totalScenes) currentScene = 0;
+        showScene(currentScene);
+        stepPlay();
+      }, 5500);
+    }
+
+    showScene(0);
+
+    setInterval(() => {
+      document.querySelectorAll('.wave-bar').forEach(bar => {
+        const h = Math.floor(Math.random() * 24) + 8;
+        bar.style.height = `${h}px`;
+      });
+    }, 200);
+  </script>
+</body>
+</html>
