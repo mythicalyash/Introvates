@@ -4,15 +4,18 @@ import { ArcGaugeCard } from '../components/charts/ArcGaugeCard'
 import { BottleneckStripCard } from '../components/charts/BottleneckStripCard'
 import { HealthRadarCard } from '../components/charts/HealthRadarCard'
 import { OutcomeDonutCard } from '../components/charts/OutcomeDonutCard'
-import { PerformanceTrendsCard } from '../components/charts/PerformanceTrendsCard'
+import { PathSpeedComparisonCard } from '../components/charts/PathSpeedComparisonCard'
 import { VolumeWaitHeatmapCard } from '../components/charts/VolumeWaitHeatmapCard'
 import { Badge } from '../components/ui/Badge'
 import { useUpdateAssumptions } from '../hooks/useAssumptionsHooks'
-import { useBottlenecks } from '../hooks/useFlowHooks'
+import {
+  useBottlenecks,
+  useDeviations,
+  useVariants,
+} from '../hooks/useFlowHooks'
 import {
   useHealthRadar,
   useKpis,
-  useTrends,
   useVolumeHeatmap,
 } from '../hooks/useMetricsHooks'
 import {
@@ -31,14 +34,16 @@ export function Overview() {
 
   const kpisQuery = useKpis()
   const radarQuery = useHealthRadar()
-  const trendsQuery = useTrends()
+  const variantsQuery = useVariants(true)
+  const deviationsQuery = useDeviations()
   const bottlenecksQuery = useBottlenecks(3)
   const heatmapQuery = useVolumeHeatmap('weekday_hour', heatmapMetric)
   const updateAssumptions = useUpdateAssumptions()
 
   const kpis = kpisQuery.data
   const radar = radarQuery.data
-  const trends = trendsQuery.data
+  const variants = variantsQuery.data
+  const deviations = deviationsQuery.data
   const bottlenecks = bottlenecksQuery.data
   const heatmap = heatmapQuery.data
 
@@ -437,13 +442,22 @@ export function Overview() {
         </div>
       </div>
 
-      {/* Row 3: Performance Multi-line Trends (Throughput, Mean Wait, Rework Rate) */}
-      <PerformanceTrendsCard
-        weeklyTrends={trends?.weekly_trends}
-        epistemicType={trends?.epistemic_type}
-        isLoading={trendsQuery.isLoading}
-        error={trendsQuery.error}
-        onRetry={() => void trendsQuery.refetch()}
+      {/* Row 3: Path Speed Comparison (Fast vs. Broken) */}
+      <PathSpeedComparisonCard
+        kpis={kpis}
+        variants={variants}
+        deviations={deviations}
+        isLoading={
+          kpisQuery.isLoading ||
+          variantsQuery.isLoading ||
+          deviationsQuery.isLoading
+        }
+        error={variantsQuery.error ?? deviationsQuery.error ?? kpisQuery.error}
+        onRetry={() => {
+          void variantsQuery.refetch()
+          void deviationsQuery.refetch()
+          void kpisQuery.refetch()
+        }}
       />
 
       {/* Row 4: Top-3 Bottleneck Strip linking to Process Map */}
