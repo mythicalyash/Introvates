@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Info, ArrowUpRight, X } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { EpistemicBadge } from '../ui/Badge'
+import { Badge, EpistemicBadge, type BadgeTone } from '../ui/Badge'
 import { ErrorState } from '../ui/ErrorState'
 import { Skeleton } from '../ui/Skeleton'
 
@@ -13,6 +13,45 @@ export interface GaugeInfoPopover {
   evidenceTo: string
   evidenceLabel: string
   note?: string
+}
+
+export interface VisualSegment {
+  label: string
+  percent: number
+  colorClass: string
+  dotClass?: string
+  detail?: string
+}
+
+export interface ComparisonRow {
+  label: string
+  value: number | null
+  displayValue: string
+  colorClass: string
+}
+
+export type KpiVisualConfig =
+  | {
+      kind: 'segmented_bar'
+      directionLabel: string
+      segments: VisualSegment[]
+      targetPercent?: number | null
+      targetText?: string
+    }
+  | {
+      kind: 'comparison_bars'
+      directionLabel: string
+      rows: ComparisonRow[]
+    }
+  | {
+      kind: 'split_bar'
+      directionLabel: string
+      segments: VisualSegment[]
+    }
+
+export interface KpiStatusPill {
+  label: string
+  tone: BadgeTone
 }
 
 function useAnimatedValue(
@@ -57,25 +96,180 @@ function useAnimatedValue(
   return display
 }
 
-function polarToCartesian(cx: number, cy: number, r: number, angleDeg: number) {
-  const rad = (angleDeg * Math.PI) / 180
-  return {
-    x: cx + r * Math.cos(rad),
-    y: cy - r * Math.sin(rad),
-  }
+function clampPercent(pct: number): number {
+  return Math.max(0, Math.min(100, pct))
 }
 
-function describeArc(
-  cx: number,
-  cy: number,
-  r: number,
-  startAngleDeg: number,
-  endAngleDeg: number,
-) {
-  const start = polarToCartesian(cx, cy, r, startAngleDeg)
-  const end = polarToCartesian(cx, cy, r, endAngleDeg)
-  const largeArcFlag = Math.abs(startAngleDeg - endAngleDeg) > 180 ? 1 : 0
-  return `M ${start.x.toFixed(2)} ${start.y.toFixed(2)} A ${r} ${r} 0 ${largeArcFlag} 1 ${end.x.toFixed(2)} ${end.y.toFixed(2)}`
+function SegmentedBarVisual({
+  directionLabel,
+  segments,
+  targetPercent,
+  targetText,
+  ariaLabel,
+}: {
+  directionLabel: string
+  segments: VisualSegment[]
+  targetPercent?: number | null
+  targetText?: string
+  ariaLabel: string
+}) {
+  const hasTarget =
+    targetPercent !== null &&
+    targetPercent !== undefined &&
+    Number.isFinite(targetPercent)
+  // Keep 0% and 100% baseline markers inside the visible track instead of clipping edges.
+  const pinPos = hasTarget ? Math.min(99.2, Math.max(0.8, targetPercent)) : 0
+
+  return (
+    <div className="mt-3 space-y-2">
+      <div className="flex items-center justify-between gap-2 text-[11px] text-text-secondary">
+        <span>{directionLabel}</span>
+        {targetText ? (
+          <span className="font-medium text-text-primary tabular-nums">
+            {targetText}
+          </span>
+        ) : null}
+      </div>
+
+      <div
+        className="relative py-1"
+        role="img"
+        aria-label={ariaLabel}
+      >
+        <div className="flex h-3 w-full overflow-hidden rounded-full bg-stone-100 ring-1 ring-inset ring-stone-200/80">
+          {segments.map((seg) => {
+            const widthPct = clampPercent(seg.percent)
+            if (widthPct <= 0) return null
+            return (
+              <div
+                key={seg.label}
+                style={{ width: `${widthPct}%` }}
+                className={`h-full transition-all duration-300 ${seg.colorClass}`}
+                title={`${seg.label}: ${widthPct.toFixed(1)}%${seg.detail ? ` (${seg.detail})` : ''}`}
+              />
+            )
+          })}
+        </div>
+
+        {hasTarget ? (
+          <div
+            style={{ left: `${pinPos}%` }}
+            title={targetText ?? 'Baseline'}
+            className="pointer-events-none absolute top-0 h-5 w-0.5 -translate-x-1/2 rounded-full bg-stone-900 shadow-xs"
+          />
+        ) : null}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-text-secondary tabular-nums">
+        {segments.map((seg) => (
+          <span key={seg.label} className="inline-flex items-center gap-1.5">
+            <span
+              className={`h-2 w-2 shrink-0 rounded-full ${seg.dotClass ?? seg.colorClass}`}
+            />
+            <span>
+              {seg.detail ? `${seg.detail} ${seg.label}` : seg.label}
+            </span>
+          </span>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function ComparisonBarsVisual({
+  directionLabel,
+  rows,
+  ariaLabel,
+}: {
+  directionLabel: string
+  rows: ComparisonRow[]
+  ariaLabel: string
+}) {
+  const maxVal =
+    rows.reduce(
+      (acc, r) => (r.value !== null && r.value > acc ? r.value : acc),
+      0,
+    ) || 1
+
+  return (
+    <div className="mt-3 space-y-2" role="img" aria-label={ariaLabel}>
+      <div className="text-[11px] text-text-secondary">{directionLabel}</div>
+      <div className="space-y-1.5">
+        {rows.map((row) => {
+          const rawRatio =
+            row.value !== null && row.value > 0
+              ? clampPercent((row.value / maxVal) * 100)
+              : 0
+          return (
+            <div key={row.label} className="flex items-center gap-2 text-[11px]">
+              <span className="w-20 shrink-0 truncate font-medium text-text-secondary">
+                {row.label}
+              </span>
+              <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-stone-100">
+                {row.value !== null && row.value > 0 ? (
+                  <div
+                    style={{ width: `${rawRatio}%` }}
+                    className={`h-full min-w-[6px] rounded-full transition-all duration-300 ${row.colorClass}`}
+                  />
+                ) : null}
+              </div>
+              <span className="w-24 shrink-0 text-right font-medium tabular-nums text-text-primary">
+                {row.displayValue}
+              </span>
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+function SplitBarVisual({
+  directionLabel,
+  segments,
+  ariaLabel,
+}: {
+  directionLabel: string
+  segments: VisualSegment[]
+  ariaLabel: string
+}) {
+  return (
+    <div className="mt-3 space-y-2" role="img" aria-label={ariaLabel}>
+      <div className="text-[11px] text-text-secondary">{directionLabel}</div>
+      <div className="flex h-3 w-full overflow-hidden rounded-full bg-stone-100 ring-1 ring-inset ring-stone-200/80">
+        {segments.map((seg) => {
+          const widthPct = clampPercent(seg.percent)
+          if (widthPct <= 0) return null
+          return (
+            <div
+              key={seg.label}
+              style={{ width: `${widthPct}%` }}
+              className={`h-full transition-all duration-300 ${seg.colorClass}`}
+              title={`${seg.label}: ${widthPct.toFixed(1)}%`}
+            />
+          )
+        })}
+      </div>
+      <div className="grid grid-cols-2 gap-2 text-[11px] tabular-nums">
+        {segments.map((seg) => (
+          <div
+            key={seg.label}
+            className="flex items-center justify-between gap-1 rounded-lg bg-bg-app/80 px-2 py-1"
+          >
+            <span className="inline-flex min-w-0 items-center gap-1.5 text-text-secondary">
+              <span
+                className={`h-2 w-2 shrink-0 rounded-full ${seg.dotClass ?? seg.colorClass}`}
+              />
+              <span className="truncate">{seg.label}</span>
+            </span>
+            <span className="shrink-0 font-semibold text-text-primary">
+              {seg.detail ?? `${clampPercent(seg.percent).toFixed(1)}%`}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
 }
 
 export interface ArcGaugeCardProps {
@@ -89,6 +283,9 @@ export interface ArcGaugeCardProps {
   targetRatio?: number | null
   targetLabel?: string
   animatedCountUp?: boolean
+  subValue?: string | null
+  statusPill?: KpiStatusPill | null
+  visual?: KpiVisualConfig
   chip?: ReactNode
   secondaryText?: ReactNode
   info: GaugeInfoPopover
@@ -97,6 +294,10 @@ export interface ArcGaugeCardProps {
   onRetry?: () => void
 }
 
+/**
+ * Easy-to-read KPI summary card with plain-language direction cues,
+ * horizontal breakdown/comparison bars, sample size context, and evidence popover.
+ */
 export function ArcGaugeCard({
   title,
   value,
@@ -108,6 +309,9 @@ export function ArcGaugeCard({
   targetRatio = null,
   targetLabel,
   animatedCountUp = false,
+  subValue,
+  statusPill,
+  visual,
   chip,
   secondaryText,
   info,
@@ -136,165 +340,122 @@ export function ArcGaugeCard({
       ? Math.max(0, Math.min(1, (value - min) / span))
       : 0
 
-  // 180 deg = left, 90 deg = top, 0 deg = right
-  const cx = 110
-  const cy = 96
-  const r = 74
-  const needleAngleDeg = 180 - clampedRatio * 180
-  const needleTip = polarToCartesian(cx, cy, r - 6, needleAngleDeg)
-  const needleLeft = polarToCartesian(cx, cy, 5, needleAngleDeg + 90)
-  const needleRight = polarToCartesian(cx, cy, 5, needleAngleDeg - 90)
-
-  const zoneSplitA = targetRatio !== null && targetRatio > 0 && targetRatio < 1 ? targetRatio : 1 / 3
-  const zoneSplitB =
-    targetRatio !== null && targetRatio > 0 && targetRatio < 1
-      ? Math.min(0.95, targetRatio + (1 - targetRatio) * 0.5)
-      : 2 / 3
-
-  const segColors = invertZones
-    ? { left: '#0D9488', mid: '#F59E0B', right: '#F87171' }
-    : { left: '#F87171', mid: '#F59E0B', right: '#0D9488' }
-
-  const angSplitA = 180 - zoneSplitA * 180
-  const angSplitB = 180 - zoneSplitB * 180
-
-  const targetPtOuter =
-    targetRatio !== null && targetRatio >= 0 && targetRatio <= 1
-      ? polarToCartesian(cx, cy, r + 9, 180 - targetRatio * 180)
-      : null
-  const targetPtInner =
-    targetRatio !== null && targetRatio >= 0 && targetRatio <= 1
-      ? polarToCartesian(cx, cy, r - 9, 180 - targetRatio * 180)
-      : null
-
   const renderedVal =
     animated !== null ? formatValue(animated) : 'Unset'
+
+  const ariaSummary = `${title}: ${renderedVal}${unit && value !== null ? ` ${unit}` : ''}`
+
+  const fallbackBarColor = invertZones ? 'bg-primary' : 'bg-teal'
+  const fallbackTargetPct =
+    targetRatio !== null && targetRatio >= 0 && targetRatio <= 1
+      ? targetRatio * 100
+      : null
 
   return (
     <section
       ref={cardRef}
       className="relative flex flex-col justify-between rounded-2xl border border-border bg-bg-card p-5 shadow-[0_1px_2px_rgba(28,25,23,0.04)]"
     >
-      <header className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <h2 className="text-xs font-semibold tracking-tight text-text-primary">
-            {title}
-          </h2>
-          {chip ? <div className="mt-1">{chip}</div> : null}
-        </div>
-
-        <button
-          type="button"
-          onClick={() => setInfoOpen((prev) => !prev)}
-          aria-label={`Inspect formula and evidence for ${title}`}
-          aria-expanded={infoOpen}
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-border bg-bg-app text-text-secondary transition hover:border-primary hover:text-text-primary"
-        >
-          <Info className="h-3.5 w-3.5" />
-        </button>
-      </header>
-
-      {isLoading ? (
-        <div className="mt-3">
-          <Skeleton rows={3} compact />
-        </div>
-      ) : error ? (
-        <div className="mt-3">
-          <ErrorState error={error} onRetry={onRetry} />
-        </div>
-      ) : (
-        <div className="mt-1 flex flex-col items-center">
-          <svg
-            viewBox="0 0 220 112"
-            className="h-28 w-full max-w-[220px] overflow-visible"
-            role="img"
-            aria-label={`${title}: ${renderedVal} ${unit}`}
-          >
-            {/* Track background */}
-            <path
-              d={describeArc(cx, cy, r, 180, 0)}
-              fill="none"
-              stroke="#E5E3DF"
-              strokeWidth={12}
-              strokeLinecap="round"
-            />
-            {/* Zone 1 */}
-            <path
-              d={describeArc(cx, cy, r, 180, angSplitA)}
-              fill="none"
-              stroke={segColors.left}
-              strokeWidth={10}
-              strokeLinecap="butt"
-              opacity={0.88}
-            />
-            {/* Zone 2 */}
-            <path
-              d={describeArc(cx, cy, r, angSplitA, angSplitB)}
-              fill="none"
-              stroke={segColors.mid}
-              strokeWidth={10}
-              strokeLinecap="butt"
-              opacity={0.88}
-            />
-            {/* Zone 3 */}
-            <path
-              d={describeArc(cx, cy, r, angSplitB, 0)}
-              fill="none"
-              stroke={segColors.right}
-              strokeWidth={10}
-              strokeLinecap="butt"
-              opacity={0.88}
-            />
-
-            {/* Optional Target Tick */}
-            {targetPtInner && targetPtOuter ? (
-              <g>
-                <title>{targetLabel ?? 'Target'}</title>
-                <line
-                  x1={targetPtInner.x}
-                  y1={targetPtInner.y}
-                  x2={targetPtOuter.x}
-                  y2={targetPtOuter.y}
-                  stroke="#1C1917"
-                  strokeWidth={2.2}
-                />
-              </g>
-            ) : null}
-
-            {/* Needle */}
-            {value !== null ? (
-              <g>
-                <polygon
-                  points={`${needleLeft.x.toFixed(1)},${needleLeft.y.toFixed(1)} ${needleTip.x.toFixed(1)},${needleTip.y.toFixed(1)} ${needleRight.x.toFixed(1)},${needleRight.y.toFixed(1)}`}
-                  fill="#1C1917"
-                />
-                <circle cx={cx} cy={cy} r={6} fill="#1C1917" />
-                <circle cx={cx} cy={cy} r={2.5} fill="#FFFFFF" />
-              </g>
-            ) : null}
-          </svg>
-
-          <div className="-mt-1 flex items-baseline gap-1.5">
-            <span
-              data-testid={`gauge-value-${title}`}
-              className="text-2xl font-light tracking-tight tabular-nums text-text-primary"
-            >
-              {renderedVal}
-            </span>
-            {unit && value !== null ? (
-              <span className="text-xs font-medium text-text-secondary">
-                {unit}
-              </span>
+      <div>
+        <header className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h2 className="text-xs font-semibold tracking-tight text-text-primary">
+              {title}
+            </h2>
+            {chip || statusPill ? (
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                {chip}
+                {statusPill ? (
+                  <Badge tone={statusPill.tone}>{statusPill.label}</Badge>
+                ) : null}
+              </div>
             ) : null}
           </div>
 
-          {secondaryText ? (
-            <div className="mt-1.5 text-center text-[11px] text-text-secondary tabular-nums">
-              {secondaryText}
+          <button
+            type="button"
+            onClick={() => setInfoOpen((prev) => !prev)}
+            aria-label={`Inspect formula and evidence for ${title}`}
+            aria-expanded={infoOpen}
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-border bg-bg-app text-text-secondary transition hover:border-primary hover:text-text-primary"
+          >
+            <Info className="h-3.5 w-3.5" />
+          </button>
+        </header>
+
+        {isLoading ? (
+          <div className="mt-4">
+            <Skeleton rows={3} compact />
+          </div>
+        ) : error ? (
+          <div className="mt-4">
+            <ErrorState error={error} onRetry={onRetry} />
+          </div>
+        ) : (
+          <div className="mt-4">
+            <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+              <span
+                data-testid={`gauge-value-${title}`}
+                className="text-3xl font-semibold tracking-tight tabular-nums text-text-primary"
+              >
+                {renderedVal}
+              </span>
+              {unit && value !== null ? (
+                <span className="text-xs font-medium text-text-secondary">
+                  {unit}
+                </span>
+              ) : null}
+              {subValue && value !== null ? (
+                <span className="text-xs font-medium tabular-nums text-text-muted">
+                  {subValue}
+                </span>
+              ) : null}
             </div>
-          ) : null}
+
+            {visual?.kind === 'segmented_bar' ? (
+              <SegmentedBarVisual
+                directionLabel={visual.directionLabel}
+                segments={visual.segments}
+                targetPercent={visual.targetPercent}
+                targetText={visual.targetText}
+                ariaLabel={ariaSummary}
+              />
+            ) : visual?.kind === 'comparison_bars' ? (
+              <ComparisonBarsVisual
+                directionLabel={visual.directionLabel}
+                rows={visual.rows}
+                ariaLabel={ariaSummary}
+              />
+            ) : visual?.kind === 'split_bar' ? (
+              <SplitBarVisual
+                directionLabel={visual.directionLabel}
+                segments={visual.segments}
+                ariaLabel={ariaSummary}
+              />
+            ) : (
+              <SegmentedBarVisual
+                directionLabel={invertZones ? 'Lower is better' : 'Higher is better'}
+                segments={[
+                  {
+                    label: title,
+                    percent: clampedRatio * 100,
+                    colorClass: fallbackBarColor,
+                  },
+                ]}
+                targetPercent={fallbackTargetPct}
+                targetText={targetLabel}
+                ariaLabel={ariaSummary}
+              />
+            )}
+          </div>
+        )}
+      </div>
+
+      {!isLoading && !error && secondaryText ? (
+        <div className="mt-3 border-t border-border/70 pt-2.5 text-[11px] text-text-secondary tabular-nums">
+          {secondaryText}
         </div>
-      )}
+      ) : null}
 
       {infoOpen ? (
         <div

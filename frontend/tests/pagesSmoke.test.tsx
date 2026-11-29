@@ -203,6 +203,10 @@ describe('Frontend smoke tests across all 8 pages and 4 real PS-03 domains', () 
                 cycle_time: { median_elapsed_minutes: number }
               }
               expect(text).toContain('Process Debt')
+              expect(text).toContain('Higher is better')
+              expect(text).toContain('Median (p50)')
+              expect(text).toContain('Queue Wait')
+              expect(text).toContain('Active Work')
               expect(text).toContain('Bottleneck Analysis')
               expect(text).toContain('Total Queue Wait')
               expect(text).toContain('Missing Controls & Alerts')

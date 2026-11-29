@@ -40,6 +40,35 @@ export function formatMinutesCompact(value: number | null | undefined): string {
   return `${value.toFixed(1)}m`
 }
 
+export function formatDurationSplit(value: number | null | undefined): {
+  primary: string
+  unit: string
+  exactMinutes: string | null
+} {
+  if (value === null || value === undefined || Number.isNaN(value)) {
+    return { primary: '—', unit: 'min', exactMinutes: null }
+  }
+  if (Math.abs(value) >= 1440) {
+    return {
+      primary: (value / 1440).toFixed(1),
+      unit: 'days',
+      exactMinutes: `(${Math.round(value).toLocaleString()}m)`,
+    }
+  }
+  if (Math.abs(value) >= 60) {
+    return {
+      primary: (value / 60).toFixed(1),
+      unit: 'hrs',
+      exactMinutes: `(${Math.round(value).toLocaleString()}m)`,
+    }
+  }
+  return {
+    primary: Math.abs(value) < 1 && value !== 0 ? value.toFixed(2) : value.toFixed(1),
+    unit: 'min',
+    exactMinutes: null,
+  }
+}
+
 export function formatPercent(ratio: number | null | undefined, digits = 1): string {
   if (ratio === null || ratio === undefined || Number.isNaN(ratio)) return '—'
   return `${(ratio * 100).toFixed(digits)}%`

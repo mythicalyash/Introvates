@@ -18,6 +18,8 @@ import {
 } from '../hooks/useMetricsHooks'
 import {
   formatCurrency,
+  formatDurationSplit,
+  formatMinutes,
   formatMinutesCompact,
   formatNumber,
   formatPercent,
@@ -43,7 +45,7 @@ export function Overview() {
   const bottlenecks = bottlenecksQuery.data
   const heatmap = heatmapQuery.data
 
-  // Gauge 1: Conformance rate %
+  // Card 1: Conformance rate %
   const confRatePct =
     kpis?.conformance_summary.conformant_rate_complete !== null &&
     kpis?.conformance_summary.conformant_rate_complete !== undefined
@@ -54,8 +56,17 @@ export function Overview() {
     sopDim?.baseline_value !== null && sopDim?.baseline_value !== undefined
       ? sopDim.baseline_value / 100
       : null
+  const confCompleteTotal = kpis
+    ? kpis.conformance_summary.standard_count +
+      kpis.conformance_summary.authorized_alternative_count +
+      kpis.conformance_summary.deviating_count
+    : 0
+  const confDelta =
+    confRatePct !== null && confBaseRatio !== null
+      ? confRatePct - confBaseRatio * 100
+      : null
 
-  // Gauge 2: Rework rate %
+  // Card 2: Rework rate %
   const reworkRatePct =
     kpis !== undefined ? kpis.rework_summary.rework_rate * 100 : null
   const ftrDim = radar?.dimensions.find((d) => d.key === 'first_time_right')
@@ -63,9 +74,17 @@ export function Overview() {
     ftrDim?.baseline_value !== null && ftrDim?.baseline_value !== undefined
       ? Math.max(0, 1 - ftrDim.baseline_value / 100)
       : null
+  const reworkDelta =
+    reworkRatePct !== null && reworkBaseRatio !== null
+      ? reworkRatePct - reworkBaseRatio * 100
+      : null
+  const cleanCaseCount = kpis
+    ? Math.max(0, kpis.rework_summary.n_evaluated_cases - kpis.rework_summary.n_rework_cases)
+    : 0
 
-  // Gauge 3: Median cycle time vs target (explicit SLA target, or baseline median tagged assumption)
+  // Card 3: Median cycle time vs target (explicit SLA target, or baseline median tagged assumption)
   const medianMin = kpis?.cycle_time.median_elapsed_minutes ?? null
+  const medianDisplay = formatDurationSplit(medianMin)
   const explicitSla = kpis?.sla_metrics.sla_target_minutes ?? null
   const baselineMedian = kpis?.cycle_time.standard_p50_minutes ?? null
   const hasExplicitSla = explicitSla !== null
@@ -84,7 +103,7 @@ export function Overview() {
       ? Math.min(1, activeTarget / cycleGaugeMax)
       : null
 
-  // Gauge 4: Process debt = cost of waiting
+  // Card 4: Process debt = cost of waiting
   const waitCost =
     kpis?.cost_metrics.estimated_delay_cost ??
     kpis?.cost_metrics.projected_wait_debt ??
@@ -97,9 +116,17 @@ export function Overview() {
     kpis?.time_split.total_wait_minutes ??
     0
   const totalProcMin = kpis?.time_split.total_processing_minutes ?? 0
+  const totalEffortMin = totalWaitMin + totalProcMin
+  const waitEffortPct =
+    totalEffortMin > 0 ? (totalWaitMin / totalEffortMin) * 100 : 0
+  const activeEffortPct =
+    totalEffortMin > 0 ? (totalProcMin / totalEffortMin) * 100 : 0
+  const activeCost =
+    kpis?.cost_metrics.estimated_processing_cost ??
+    (effectiveRate !== null ? (totalProcMin / 60) * effectiveRate : null)
   const totalEffortCostMax =
-    effectiveRate !== null && totalWaitMin + totalProcMin > 0
-      ? ((totalWaitMin + totalProcMin) / 60) * effectiveRate
+    effectiveRate !== null && totalEffortMin > 0
+      ? (totalEffortMin / 60) * effectiveRate
       : waitCost !== null
         ? waitCost
         : 1
@@ -138,7 +165,7 @@ export function Overview() {
         </div>
       ) : null}
 
-      {/* Row 1: Four Top Arc Gauge Cards */}
+      {/* Row 1: Four Top KPI Summary Cards */}
       <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
         <ArcGaugeCard
           title="Conformance Rate"
@@ -153,6 +180,65 @@ export function Overview() {
               ? `Baseline ${(confBaseRatio * 100).toFixed(1)}%`
               : undefined
           }
+          statusPill={
+            confDelta !== null
+              ? {
+                  label:
+                    confDelta >= 0
+                      ? 'At/above baseline'
+                      : `${Math.abs(confDelta).toFixed(1)} pts below baseline`,
+                  tone: confDelta >= 0 ? 'teal' : 'amber',
+                }
+              : null
+          }
+          visual={{
+            kind: 'segmented_bar',
+            directionLabel: 'Higher is better · 0%–100%',
+            targetPercent: confBaseRatio !== null ? confBaseRatio * 100 : null,
+            targetText:
+              confBaseRatio !== null
+                ? `Baseline ${(confBaseRatio * 100).toFixed(1)}%`
+                : undefined,
+            segments: kpis
+              ? [
+                  {
+                    label: 'Std',
+                    detail: String(kpis.conformance_summary.standard_count),
+                    percent:
+                      confCompleteTotal > 0
+                        ? (kpis.conformance_summary.standard_count /
+                            confCompleteTotal) *
+                          100
+                        : 0,
+                    colorClass: 'bg-teal',
+                  },
+                  {
+                    label: 'Alt',
+                    detail: String(
+                      kpis.conformance_summary.authorized_alternative_count,
+                    ),
+                    percent:
+                      confCompleteTotal > 0
+                        ? (kpis.conformance_summary.authorized_alternative_count /
+                            confCompleteTotal) *
+                          100
+                        : 0,
+                    colorClass: 'bg-primary',
+                  },
+                  {
+                    label: 'Dev',
+                    detail: String(kpis.conformance_summary.deviating_count),
+                    percent:
+                      confCompleteTotal > 0
+                        ? (kpis.conformance_summary.deviating_count /
+                            confCompleteTotal) *
+                          100
+                        : 0,
+                    colorClass: 'bg-danger',
+                  },
+                ]
+              : [],
+          }}
           isLoading={kpisQuery.isLoading}
           error={kpisQuery.error}
           onRetry={() => void kpisQuery.refetch()}
@@ -164,9 +250,9 @@ export function Overview() {
           secondaryText={
             kpis ? (
               <span>
-                {kpis.conformance_summary.standard_count} std ·{' '}
-                {kpis.conformance_summary.authorized_alternative_count} alt ·{' '}
-                {kpis.conformance_summary.deviating_count} dev (n=
+                {kpis.conformance_summary.standard_count +
+                  kpis.conformance_summary.authorized_alternative_count}{' '}
+                of {confCompleteTotal} cases followed approved paths (n=
                 {kpis.cycle_time.n})
               </span>
             ) : null
@@ -212,9 +298,54 @@ export function Overview() {
           targetRatio={reworkBaseRatio}
           targetLabel={
             reworkBaseRatio !== null
-              ? `Baseline rework ${(reworkBaseRatio * 100).toFixed(1)}%`
+              ? `Baseline ${(reworkBaseRatio * 100).toFixed(1)}%`
               : undefined
           }
+          statusPill={
+            reworkDelta !== null
+              ? {
+                  label:
+                    reworkDelta <= 0
+                      ? 'At/below baseline'
+                      : `+${reworkDelta.toFixed(1)} pts vs baseline`,
+                  tone: reworkDelta <= 0 ? 'teal' : 'danger',
+                }
+              : reworkRatePct !== null
+                ? {
+                    label:
+                      reworkRatePct <= 0
+                        ? 'Zero repeat work'
+                        : 'Repeat loops observed',
+                    tone: reworkRatePct <= 0 ? 'teal' : 'amber',
+                  }
+                : null
+          }
+          visual={{
+            kind: 'segmented_bar',
+            directionLabel: 'Lower is better · 0%–100%',
+            targetPercent: reworkBaseRatio !== null ? reworkBaseRatio * 100 : null,
+            targetText:
+              reworkBaseRatio !== null
+                ? `Baseline ${(reworkBaseRatio * 100).toFixed(1)}%`
+                : undefined,
+            segments: kpis
+              ? [
+                  {
+                    label: 'Rework',
+                    detail: String(kpis.rework_summary.n_rework_cases),
+                    percent: reworkRatePct ?? 0,
+                    colorClass: 'bg-danger',
+                  },
+                  {
+                    label: 'No repeat',
+                    detail: String(cleanCaseCount),
+                    percent: Math.max(0, 100 - (reworkRatePct ?? 0)),
+                    colorClass: 'bg-teal-light',
+                    dotClass: 'bg-teal',
+                  },
+                ]
+              : [],
+          }}
           isLoading={kpisQuery.isLoading}
           error={kpisQuery.error}
           onRetry={() => void kpisQuery.refetch()}
@@ -227,8 +358,8 @@ export function Overview() {
             kpis ? (
               <span>
                 {kpis.rework_summary.n_rework_cases} /{' '}
-                {kpis.rework_summary.n_evaluated_cases} cases · mean{' '}
-                {formatMinutesCompact(
+                {kpis.rework_summary.n_evaluated_cases} cases · avg{' '}
+                {formatMinutes(
                   kpis.rework_summary.mean_extra_minutes_per_rework_case,
                 )}{' '}
                 extra
@@ -266,15 +397,64 @@ export function Overview() {
           value={medianMin}
           min={0}
           max={cycleGaugeMax}
-          unit="min"
+          unit={medianDisplay.unit}
+          subValue={medianDisplay.exactMinutes}
           invertZones
-          formatValue={(v) => formatNumber(v, 0)}
+          formatValue={(v) => formatDurationSplit(v).primary}
           targetRatio={cycleTargetRatio}
           targetLabel={
             activeTarget !== null
               ? `Target ${formatMinutesCompact(activeTarget)}`
               : undefined
           }
+          statusPill={
+            medianMin !== null && activeTarget !== null
+              ? {
+                  label:
+                    medianMin <= activeTarget
+                      ? 'Within target'
+                      : activeTarget > 0
+                        ? `${formatNumber(medianMin / activeTarget, 1)}× target`
+                        : 'Above target',
+                  tone: medianMin <= activeTarget ? 'teal' : 'danger',
+                }
+              : null
+          }
+          visual={{
+            kind: 'comparison_bars',
+            directionLabel: 'Lower is better · Target vs typical & tail',
+            rows: kpis
+              ? [
+                  ...(activeTarget !== null
+                    ? [
+                        {
+                          label: hasExplicitSla ? 'SLA target' : 'Baseline p50',
+                          value: activeTarget,
+                          displayValue: formatMinutes(activeTarget),
+                          colorClass: 'bg-teal',
+                        },
+                      ]
+                    : []),
+                  {
+                    label: 'Median (p50)',
+                    value: medianMin,
+                    displayValue: formatMinutes(medianMin),
+                    colorClass:
+                      medianMin !== null &&
+                      activeTarget !== null &&
+                      medianMin > activeTarget
+                        ? 'bg-danger'
+                        : 'bg-teal',
+                  },
+                  {
+                    label: 'Slowest 10%',
+                    value: kpis.cycle_time.p90_elapsed_minutes,
+                    displayValue: formatMinutes(kpis.cycle_time.p90_elapsed_minutes),
+                    colorClass: 'bg-primary',
+                  },
+                ]
+              : [],
+          }}
           isLoading={kpisQuery.isLoading}
           error={kpisQuery.error}
           onRetry={() => void kpisQuery.refetch()}
@@ -282,8 +462,8 @@ export function Overview() {
             activeTarget !== null ? (
               <Badge tone={hasExplicitSla ? 'teal' : 'amber'}>
                 {hasExplicitSla
-                  ? `SLA target: ${formatMinutesCompact(activeTarget)}`
-                  : `assumption · baseline median ${formatMinutesCompact(activeTarget)}`}
+                  ? `SLA: ${formatMinutes(activeTarget)}`
+                  : `assumption · baseline ${formatMinutes(activeTarget)}`}
               </Badge>
             ) : (
               <Badge tone="neutral">No target</Badge>
@@ -292,8 +472,8 @@ export function Overview() {
           secondaryText={
             kpis ? (
               <span>
-                p90 {formatMinutesCompact(kpis.cycle_time.p90_elapsed_minutes)} ·
-                max {formatMinutesCompact(kpis.cycle_time.max_elapsed_minutes)}
+                Longest case {formatMinutes(kpis.cycle_time.max_elapsed_minutes)}{' '}
+                (n={kpis.cycle_time.n})
               </span>
             ) : null
           }
@@ -339,6 +519,39 @@ export function Overview() {
             invertZones
             animatedCountUp
             formatValue={(v) => formatCurrency(v)}
+            statusPill={
+              kpis?.time_split.mean_wait_share !== null &&
+              kpis?.time_split.mean_wait_share !== undefined
+                ? {
+                    label: `${formatPercent(kpis.time_split.mean_wait_share)} wait share`,
+                    tone: 'amber',
+                  }
+                : null
+            }
+            visual={{
+              kind: 'split_bar',
+              directionLabel: 'Queue wait cost vs active work cost',
+              segments: [
+                {
+                  label: 'Queue Wait',
+                  percent: waitEffortPct,
+                  detail:
+                    waitCost !== null
+                      ? formatCurrency(waitCost)
+                      : formatMinutes(totalWaitMin),
+                  colorClass: 'bg-primary',
+                },
+                {
+                  label: 'Active Work',
+                  percent: activeEffortPct,
+                  detail:
+                    activeCost !== null
+                      ? formatCurrency(activeCost)
+                      : formatMinutes(totalProcMin),
+                  colorClass: 'bg-teal',
+                },
+              ],
+            }}
             isLoading={kpisQuery.isLoading}
             error={kpisQuery.error}
             onRetry={() => void kpisQuery.refetch()}
@@ -360,8 +573,9 @@ export function Overview() {
             secondaryText={
               kpis ? (
                 <span>
-                  {formatMinutesCompact(totalWaitMin)} wait ·{' '}
-                  {formatPercent(kpis.time_split.mean_wait_share)} of active+wait
+                  {formatMinutesCompact(totalWaitMin)} queue wait vs{' '}
+                  {formatMinutesCompact(totalProcMin)} active (n=
+                  {kpis.time_split.n})
                 </span>
               ) : null
             }
