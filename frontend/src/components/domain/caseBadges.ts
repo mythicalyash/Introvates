@@ -46,7 +46,7 @@ export function computeCaseBadges(input: {
   if (findings.has('SKIPPED_MANDATORY_CONTROL')) {
     badges.push({
       key: 'ctrl_skip',
-      label: 'Control skipped',
+      label: 'Step skipped',
       tone: 'danger',
     })
   }
