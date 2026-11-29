@@ -1,0 +1,33 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      INNOVEDAM_DATA_DIR: /app/data
+      INNOVEDAM_ENABLE_ML_SECOND_OPINION: ${INNOVEDAM_ENABLE_ML_SECOND_OPINION:-1}
+      INNOVEDAM_MAX_UPLOAD_MB: ${INNOVEDAM_MAX_UPLOAD_MB:-25}
+      INNOVEDAM_REQUEST_TIMEOUT_SEC: ${INNOVEDAM_REQUEST_TIMEOUT_SEC:-60}
+      INNOVEDAM_LOG_LEVEL: ${INNOVEDAM_LOG_LEVEL:-INFO}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    volumes:
+      - ./data:/app/data:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 60s
+      retries: 4
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    ports:
+      - "5173:80"
+    depends_on:
+      backend:
+        condition: service_healthy

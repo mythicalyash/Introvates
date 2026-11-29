@@ -1,0 +1,33 @@
+[project]
+name = "innovedam-backend"
+version = "0.1.0"
+description = "Backend skeleton for domain-agnostic process benchmarking"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "fastapi>=0.115",
+  "openpyxl>=3.1",
+  "pandas>=2.2",
+  "pm4py>=2.7",
+  "python-multipart>=0.0.34",
+  "torch>=2.15.0",
+  "uvicorn>=0.30",
+]
+
+[dependency-groups]
+dev = [
+  "pytest>=8.0",
+  "httpx>=0.27",
+  "pytest-cov>=7.1.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["app", "engine", "ingest", "profile", "crosscheck", "baseline_io", "ml_artifacts"]
+omit = ["tests/*", ".venv/*", "scripts/*"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
