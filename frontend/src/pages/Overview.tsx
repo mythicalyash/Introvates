@@ -124,6 +124,19 @@ export function Overview() {
 
   return (
     <div className="space-y-6">
+      {kpis?.evidence_summary?.insufficient_evidence ? (
+        <div
+          data-testid="overview-insufficient-evidence-banner"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300/80 bg-amber-50/70 px-4 py-2.5 text-xs text-amber-950"
+        >
+          <div className="flex items-center gap-2">
+            <Badge tone="amber">Insufficient evidence</Badge>
+            <span>{kpis.evidence_summary.evidence_note}</span>
+          </div>
+          <Badge tone="neutral">Mode: {kpis.evidence_summary.mode}</Badge>
+        </div>
+      ) : null}
+
       {/* Row 1: Four Top Arc Gauge Cards */}
       <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
         <ArcGaugeCard

@@ -11,6 +11,7 @@ import {
 } from 'react'
 import {
   AlertTriangle,
+  ArrowUpRight,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -25,6 +26,7 @@ import {
   UploadCloud,
   XCircle,
 } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import { ApiError } from '../../api/client'
 import type { UnseenRunData } from '../../api/types'
 import { useDomainContext } from '../../contexts/DomainContext'
@@ -122,8 +124,8 @@ export function BatchUploadPanel({
 }: {
   compactTitle?: string
 }) {
-  const { activeDomain } = useDomainContext()
-  const { domains } = useDomains()
+  const { activeDomain, setActiveDomain } = useDomainContext()
+  const { domains, currentDomain } = useDomains()
   const unseenMutation = useRunUnseenBatch()
 
   const fileInputRef = useRef<HTMLInputElement | null>(null)
@@ -151,7 +153,17 @@ export function BatchUploadPanel({
   )
   const [showMismatchesOnly, setShowMismatchesOnly] = useState(false)
 
-  const effectiveDomain = targetDomainOverride || activeDomain || ''
+  const publicDomains = useMemo(
+    () => domains.filter((d) => !d.is_unseen && !d.domain_id.startsWith('unseen-')),
+    [domains],
+  )
+  const fallbackParentDomain =
+    currentDomain?.is_unseen && currentDomain.parent_domain
+      ? currentDomain.parent_domain
+      : currentDomain && !currentDomain.is_unseen
+        ? currentDomain.domain_id
+        : publicDomains[0]?.domain_id ?? activeDomain ?? ''
+  const effectiveDomain = targetDomainOverride || fallbackParentDomain
 
   const apiErr =
     unseenMutation.error instanceof ApiError ? unseenMutation.error : null
@@ -367,7 +379,7 @@ export function BatchUploadPanel({
                 </span>
               </div>
               <div className="flex flex-wrap gap-2">
-                {domains.map((d) => {
+                {publicDomains.map((d) => {
                   const selected = effectiveDomain === d.domain_id
                   return (
                     <button
@@ -381,7 +393,7 @@ export function BatchUploadPanel({
                           : 'border-border bg-bg-app/60 text-text-secondary hover:border-border-strong hover:text-text-primary'
                       }`}
                     >
-                      <span>{formatDomainLabel(d.domain_id)}</span>
+                      <span>{formatDomainLabel(d.domain_id, d.label)}</span>
                       <span className="ml-1.5 font-mono text-[10px] opacity-75">
                         ({d.baseline_version})
                       </span>
@@ -677,7 +689,18 @@ export function BatchUploadPanel({
               epistemicType={result.batch_summary.epistemic_type}
               sampleSize={result.batch_summary.n_cases}
               headerRight={
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {result.domain_id ? (
+                    <Link
+                      to="/overview"
+                      data-testid="open-unseen-in-overview"
+                      onClick={() => setActiveDomain(result.domain_id!)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-stone-950 shadow-xs transition hover:bg-primary-dark hover:text-white"
+                    >
+                      <span>Inspect in Dashboard</span>
+                      <ArrowUpRight className="h-3.5 w-3.5" />
+                    </Link>
+                  ) : null}
                   <button
                     type="button"
                     onClick={() =>

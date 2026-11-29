@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 
 from app.dependencies import get_registry
 from app.registry import DomainRegistry, InvalidAssumptionsError
-from app.schemas import ResponseMeta, UnseenRunResponse
+from app.schemas import DeleteUnseenResponse, ResponseMeta, UnseenRunResponse
 
 router = APIRouter(prefix="/api", tags=["unseen-batch"])
 
@@ -159,8 +159,26 @@ async def run_unseen_batch_endpoint(
 
     return UnseenRunResponse(
         meta=ResponseMeta(**result["meta"]),
+        run_id=result["run_id"],
+        domain_id=result["domain_id"],
+        label=result["label"],
+        parent_domain=result["parent_domain"],
+        created_at=result["created_at"],
+        n_cases=result["n_cases"],
+        baseline_version=result["baseline_version"],
+        is_unseen=result["is_unseen"],
         rows=result["rows"],
         quality_summary=result["quality_summary"],
         batch_summary=result["batch_summary"],
         exports=result["exports"],
     )
+
+
+@router.delete("/unseen/{run_id}", response_model=DeleteUnseenResponse)
+def delete_unseen_batch_endpoint(
+    run_id: str,
+    registry: DomainRegistry = Depends(get_registry),
+) -> DeleteUnseenResponse:
+    """Remove a registered unseen batch run from memory and JSON persistence."""
+    res = registry.delete_unseen_run(run_id)
+    return DeleteUnseenResponse(**res)

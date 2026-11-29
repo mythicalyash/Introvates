@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { apiGet, apiJson, apiMultipart } from '../api/client'
+import { apiDelete, apiGet, apiJson, apiMultipart } from '../api/client'
 import type {
   AssumptionsPatchPayload,
   AssumptionsResponse,
@@ -72,8 +72,48 @@ export function useRunUnseenBatch() {
       }
       return apiMultipart<UnseenRunData>('/api/unseen/run', fd)
     },
-    onSuccess: (_res, vars) => {
+    onSuccess: (res, vars) => {
+      void queryClient.invalidateQueries({ queryKey: ['domains'] })
       void queryClient.invalidateQueries({ queryKey: ['sop-candidates', vars.domain] })
+      if (res.domain_id) {
+        void queryClient.invalidateQueries({
+          predicate: (q) => q.queryKey[1] === res.domain_id,
+        })
+      }
+    },
+  })
+}
+
+export interface DeleteUnseenResponse {
+  deleted: boolean
+  run_id: string
+  domain_id: string
+  remaining_unseen_runs: number
+}
+
+export interface DeleteUnseenVariables {
+  runId: string
+  domainId: string
+  parentDomain?: string | null
+}
+
+export function useDeleteUnseenRun() {
+  const { activeDomain, setActiveDomain } = useDomainContext()
+  const queryClient = useQueryClient()
+
+  return useMutation<DeleteUnseenResponse, Error, DeleteUnseenVariables>({
+    mutationFn: ({ runId }) =>
+      apiDelete<DeleteUnseenResponse>(`/api/unseen/${encodeURIComponent(runId)}`),
+    onSuccess: (res, vars) => {
+      if (activeDomain === res.domain_id || activeDomain === vars.domainId) {
+        if (vars.parentDomain) {
+          setActiveDomain(vars.parentDomain)
+        }
+      }
+      queryClient.removeQueries({
+        predicate: (q) => q.queryKey[1] === res.domain_id || q.queryKey[1] === vars.domainId,
+      })
+      void queryClient.invalidateQueries({ queryKey: ['domains'] })
     },
   })
 }

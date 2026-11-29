@@ -56,6 +56,8 @@ def create_app(
     *,
     enable_ml: bool | None = None,
     ml_artifact_dir: Path | None = None,
+    unseen_dir: Path | None = None,
+    max_unseen_runs: int | None = None,
 ) -> FastAPI:
     """Create and configure the thin FastAPI application over the engine registry."""
     configure_logging()
@@ -68,6 +70,8 @@ def create_app(
             data_dir=data_dir,
             enable_ml=enable_ml,
             ml_artifact_dir=ml_artifact_dir,
+            unseen_dir=unseen_dir,
+            max_unseen_runs=max_unseen_runs,
         )
         registry.load_all()
         app_instance.state.registry = registry

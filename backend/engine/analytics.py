@@ -74,6 +74,7 @@ class AnalyticsAssumptions:
 
     min_variant_share: float = 0.04
     min_absolute_variant_cases: int = 2
+    min_transition_samples: int = 3
     example_case_limit: int = 5
     epistemic_type: str = "assumption"
 
@@ -142,6 +143,8 @@ class BottleneckEntry:
     baseline_p90_wait_minutes: float | None
     example_case_ids: list[str]
     event_ids: list[str]
+    insufficient_evidence: bool = False
+    evidence_note: str | None = None
     epistemic_type: str = "computed statistic"
 
 
@@ -229,6 +232,8 @@ class WeeklyTrendPoint:
     conformance_counts: dict[str, int]
     rework_cases: int = 0
     rework_rate: float | None = None
+    insufficient_evidence: bool = False
+    evidence_note: str | None = None
 
 
 @dataclass
@@ -488,6 +493,7 @@ def rank_bottlenecks(
     dfg_edges: list[DfgEdge],
     *,
     baseline: BaselineStats | None = None,
+    min_samples: int = 3,
 ) -> list[BottleneckEntry]:
     """Rank directed transitions by total_delay_minutes desc, then p90 desc."""
     ordered = sorted(
@@ -500,6 +506,12 @@ def rank_bottlenecks(
         if base_p90 is None and baseline is not None:
             t_stat = baseline.transition_waits.get(f"{edge.from_activity} -> {edge.to_activity}")
             base_p90 = t_stat.p90 if t_stat is not None else None
+        insuff = edge.frequency < min_samples
+        ev_note = (
+            f"insufficient evidence: n={edge.frequency} transition occurrences below min={min_samples}"
+            if insuff
+            else f"n={edge.frequency} transition occurrences meets min={min_samples}"
+        )
         entries.append(
             BottleneckEntry(
                 rank=idx,
@@ -512,6 +524,8 @@ def rank_bottlenecks(
                 baseline_p90_wait_minutes=base_p90,
                 example_case_ids=list(edge.example_case_ids),
                 event_ids=list(edge.event_ids),
+                insufficient_evidence=insuff,
+                evidence_note=ev_note,
             )
         )
     return entries
@@ -872,6 +886,7 @@ def compute_weekly_trends(
     conformance_results: list[CaseConformance] | None = None,
     *,
     events_df: pd.DataFrame | None = None,
+    min_samples: int = 3,
 ) -> list[WeeklyTrendPoint]:
     """Aggregate opened volume, completed throughput, cycle time, and waits into ISO weeks."""
     conf_by_case = {c.case_id: c for c in conformance_results} if conformance_results else {}
@@ -941,6 +956,12 @@ def compute_weekly_trends(
         n_comp_wk = len(comp_vals)
         rew_cnt = int(b["rework_cases"])
         rew_rate = (rew_cnt / n_comp_wk) if n_comp_wk > 0 else None
+        insuff = n_comp_wk < min_samples and b["opened"] < min_samples
+        ev_note = (
+            f"insufficient evidence: opened={b['opened']}, completed={n_comp_wk} below min={min_samples}"
+            if insuff
+            else f"opened={b['opened']}, completed={n_comp_wk}"
+        )
         out.append(
             WeeklyTrendPoint(
                 week_start_utc=wk_start,
@@ -955,6 +976,8 @@ def compute_weekly_trends(
                 conformance_counts=conf_dict,
                 rework_cases=rew_cnt,
                 rework_rate=rew_rate,
+                insufficient_evidence=insuff,
+                evidence_note=ev_note,
             )
         )
     return out
@@ -981,13 +1004,22 @@ def analyze_traces(
         baseline=baseline,
         example_case_limit=cfg.example_case_limit,
     )
-    bottlenecks = rank_bottlenecks(dfg_edges, baseline=baseline)
+    bottlenecks = rank_bottlenecks(
+        dfg_edges,
+        baseline=baseline,
+        min_samples=cfg.min_transition_samples,
+    )
     variants = compute_variants(traces, conformance_results, assumptions=cfg)
     rework = compute_rework_stats(traces, example_case_limit=cfg.example_case_limit)
     actor_workloads, actor_step_workloads, handoffs = compute_resource_analytics(
         events_df, traces, profile, example_case_limit=cfg.example_case_limit
     )
-    weekly_trends = compute_weekly_trends(traces, conformance_results, events_df=events_df)
+    weekly_trends = compute_weekly_trends(
+        traces,
+        conformance_results,
+        events_df=events_df,
+        min_samples=cfg.min_transition_samples,
+    )
 
     batch_vs_baseline: dict[str, Any] | None = None
     if mode == "apply":

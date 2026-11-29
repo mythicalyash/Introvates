@@ -698,3 +698,219 @@ def test_part_b_unseen_event_log_only_missing_extra_cols_unknown_activity_and_42
             d0["known_activities"][0],
             d0["known_activities"][1],
         ]
+
+
+def test_unseen_registered_across_all_endpoints_apply_mode_and_persistence(tmp_path: Path) -> None:
+    """Register unseen run, verify all 12 endpoints, frozen baseline, small-n tags, persistence & DELETE."""
+    unseen_dir = tmp_path / "persisted_unseen"
+    app1 = create_app(enable_ml=False, unseen_dir=unseen_dir, max_unseen_runs=2)
+
+    with TestClient(app1) as client:
+        domains = client.get("/api/domains").json()["domains"]
+        d0 = domains[0]
+        did = d0["domain_id"]
+        wb_path = DATA_DIR / d0["source_file"]
+        raw_ev = pd.read_excel(wb_path, sheet_name="Event_Log")
+        raw_cs = pd.read_excel(wb_path, sheet_name="Cases")
+
+        holdout_cids = sorted(raw_cs["case_id"].astype(str).unique().tolist())[-25:]
+        ev_25 = raw_ev[raw_ev["case_id"].astype(str).isin(set(holdout_cids))].copy()
+        cs_25 = raw_cs[raw_cs["case_id"].astype(str).isin(set(holdout_cids))].copy()
+
+        batch_25 = tmp_path / "heldout_25.xlsx"
+        _write_xlsx_tables(batch_25, ev_25, cs_25)
+
+        up_resp = client.post(
+            "/api/unseen/run",
+            data={"domain": did, "export_format": "json"},
+            files={"file": (batch_25.name, batch_25.read_bytes(), "application/octet-stream")},
+        )
+        assert up_resp.status_code == 200, up_resp.text
+        up_body = up_resp.json()
+        run_id = up_body["run_id"]
+        unseen_did = up_body["domain_id"]
+        assert unseen_did == f"unseen-{run_id}"
+        assert up_body["parent_domain"] == did
+        assert up_body["n_cases"] == 25
+        assert up_body["baseline_version"] == d0["baseline_version"]
+        assert up_body["is_unseen"] is True
+        assert up_body["created_at"]
+        assert "unseen run, 25 cases" in up_body["label"]
+
+        # Listed in GET /api/domains with readable label
+        domains_with_unseen = client.get("/api/domains").json()["domains"]
+        unseen_entry = next(d for d in domains_with_unseen if d["domain_id"] == unseen_did)
+        assert unseen_entry["label"] == up_body["label"]
+        assert unseen_entry["is_unseen"] is True
+        assert unseen_entry["parent_domain"] == did
+        assert unseen_entry["n_cases"] == 25
+        assert unseen_entry["baseline_version"] == d0["baseline_version"]
+        assert unseen_entry["baseline_summary"] == d0["baseline_summary"]
+
+        parent_radar = client.get("/api/health-radar", params={"domain": did}).json()
+
+        # Call every required analytics endpoint with ?domain=unseen-<run_id> and print summary
+        summary_lines: list[str] = []
+
+        r_kpis = client.get("/api/kpis", params={"domain": unseen_did})
+        assert r_kpis.status_code == 200
+        kpis = r_kpis.json()
+        assert kpis["meta"]["n_cases"] == 25
+        assert kpis["case_counts"]["n_total_cases"] == 25
+        summary_lines.append(f"GET /api/kpis -> {r_kpis.status_code}, n_total_cases={kpis['case_counts']['n_total_cases']}")
+
+        r_pg = client.get("/api/process-graph", params={"domain": unseen_did, "layer": "observed"})
+        assert r_pg.status_code == 200
+        pg = r_pg.json()
+        assert pg["meta"]["n_cases"] == 25
+        assert pg["summary"]["mode"] == "apply"
+        assert pg["summary"]["n_cases"] == 25
+        assert pg["nodes"] and pg["edges"]
+        summary_lines.append(f"GET /api/process-graph -> {r_pg.status_code}, nodes={len(pg['nodes'])}, edges={len(pg['edges'])}, n_cases={pg['summary']['n_cases']}")
+
+        r_bn = client.get("/api/bottlenecks", params={"domain": unseen_did})
+        assert r_bn.status_code == 200
+        bn = r_bn.json()
+        assert bn["meta"]["n_cases"] == 25
+        assert bn["bottlenecks"]
+        summary_lines.append(f"GET /api/bottlenecks -> {r_bn.status_code}, count={len(bn['bottlenecks'])}, top_delay={bn['bottlenecks'][0]['total_delay_minutes']:.1f}")
+
+        r_var = client.get("/api/variants", params={"domain": unseen_did})
+        assert r_var.status_code == 200
+        var = r_var.json()
+        assert var["meta"]["n_cases"] == 25
+        assert sum(v["frequency"] for v in var["variants"]) == 25
+        summary_lines.append(f"GET /api/variants -> {r_var.status_code}, variants={len(var['variants'])}, total_cases={sum(v['frequency'] for v in var['variants'])}")
+
+        r_dev = client.get("/api/deviations", params={"domain": unseen_did})
+        assert r_dev.status_code == 200
+        dev = r_dev.json()
+        assert dev["meta"]["n_cases"] == 25
+        assert sum(item["case_count"] for item in dev["by_impact"]) == 25
+        summary_lines.append(f"GET /api/deviations -> {r_dev.status_code}, impacts_total={sum(item['case_count'] for item in dev['by_impact'])}")
+
+        r_cases = client.get("/api/cases", params={"domain": unseen_did, "page": 1, "page_size": 50})
+        assert r_cases.status_code == 200
+        cases_body = r_cases.json()
+        assert cases_body["meta"]["n_cases"] == 25
+        assert cases_body["total_items"] == 25
+        first_cid = cases_body["items"][0]["case_id"]
+        summary_lines.append(f"GET /api/cases -> {r_cases.status_code}, total_items={cases_body['total_items']}")
+
+        r_cd = client.get(f"/api/cases/{first_cid}", params={"domain": unseen_did})
+        assert r_cd.status_code == 200
+        cd = r_cd.json()
+        assert cd["meta"]["n_cases"] == 25
+        assert cd["case_id"] == first_cid
+        assert cd["events"]
+        summary_lines.append(f"GET /api/cases/{first_cid} -> {r_cd.status_code}, events={len(cd['events'])}")
+
+        r_tr = client.get("/api/trends", params={"domain": unseen_did})
+        assert r_tr.status_code == 200
+        tr = r_tr.json()
+        assert tr["meta"]["n_cases"] == 25
+        assert sum(pt["opened_cases"] for pt in tr["weekly_trends"]) == 25
+        summary_lines.append(f"GET /api/trends -> {r_tr.status_code}, weeks={len(tr['weekly_trends'])}, opened={sum(pt['opened_cases'] for pt in tr['weekly_trends'])}")
+
+        r_hr = client.get("/api/health-radar", params={"domain": unseen_did})
+        assert r_hr.status_code == 200
+        hr = r_hr.json()
+        assert hr["meta"]["n_cases"] == 25
+        assert len(hr["dimensions"]) == 6
+        assert hr["baseline_overall_score"] == pytest.approx(parent_radar["baseline_overall_score"], abs=1e-9)
+        for dim, p_dim in zip(hr["dimensions"], parent_radar["dimensions"]):
+            assert dim["baseline_value"] == pytest.approx(p_dim["baseline_value"], abs=1e-9)
+            assert dim["baseline_n"] == p_dim["baseline_n"]
+        summary_lines.append(f"GET /api/health-radar -> {r_hr.status_code}, dims={len(hr['dimensions'])}, baseline_overall={hr['baseline_overall_score']:.2f}")
+
+        r_hm = client.get("/api/volume-heatmap", params={"domain": unseen_did, "mode": "weekday_hour", "metric": "case_starts"})
+        assert r_hm.status_code == 200
+        hm = r_hm.json()
+        assert hm["meta"]["n_cases"] == 25
+        assert hm["n_cases"] == 25
+        assert sum(c["count"] for c in hm["cells"]) == 25
+        summary_lines.append(f"GET /api/volume-heatmap -> {r_hm.status_code}, cells={len(hm['cells'])}, case_starts={sum(c['count'] for c in hm['cells'])}")
+
+        top_edge = bn["bottlenecks"][0]
+        r_sim = client.post(
+            "/api/simulate",
+            params={"domain": unseen_did},
+            json={
+                "action": "scale",
+                "target_type": "transition",
+                "from_activity": top_edge["from_activity"],
+                "to_activity": top_edge["to_activity"],
+                "wait_speedup_pct": 50.0,
+            },
+        )
+        assert r_sim.status_code == 200, r_sim.text
+        sim = r_sim.json()
+        assert sim["meta"]["n_cases"] == 25
+        assert sim["n_evaluated_complete_cases"] + sim["n_incomplete_excluded"] == 25
+        summary_lines.append(f"POST /api/simulate -> {r_sim.status_code}, evaluated_plus_excl={sim['n_evaluated_complete_cases'] + sim['n_incomplete_excluded']}, affected={sim['n_affected_cases']}")
+
+        r_rec = client.get("/api/recommendations", params={"domain": unseen_did})
+        assert r_rec.status_code == 200
+        rec = r_rec.json()
+        assert rec["meta"]["n_cases"] == 25
+        assert len(rec["recommendations"]) >= 1
+        summary_lines.append(f"GET /api/recommendations -> {r_rec.status_code}, recs={len(rec['recommendations'])}")
+
+        print("\nUNSEEN ENDPOINT VERIFICATION (" + unseen_did + "):\n  " + "\n  ".join(summary_lines))
+
+        # Test tiny 1-case batch -> must not fail or return empty, must tag insufficient evidence
+        one_cid = holdout_cids[0]
+        ev_1 = raw_ev[raw_ev["case_id"].astype(str) == one_cid].copy()
+        cs_1 = raw_cs[raw_cs["case_id"].astype(str) == one_cid].copy()
+        batch_1 = tmp_path / "tiny_1.xlsx"
+        _write_xlsx_tables(batch_1, ev_1, cs_1)
+        r_u1 = client.post(
+            "/api/unseen/run",
+            data={"domain": did},
+            files={"file": (batch_1.name, batch_1.read_bytes(), "application/octet-stream")},
+        )
+        assert r_u1.status_code == 200
+        tiny_did = r_u1.json()["domain_id"]
+        assert r_u1.json()["n_cases"] == 1
+        assert client.get("/api/kpis", params={"domain": tiny_did}).json()["evidence_summary"]["insufficient_evidence"] is True
+        assert client.get("/api/health-radar", params={"domain": tiny_did}).json()["insufficient_evidence"] is True
+        assert client.get("/api/recommendations", params={"domain": tiny_did}).json()["recommendations"]
+        assert "insufficient evidence" in client.get("/api/deviations", params={"domain": tiny_did}).json()["evidence_note"]
+
+    # Simulate backend restart: fresh app instance loads persisted JSON unseen runs cleanly
+    app2 = create_app(enable_ml=False, unseen_dir=unseen_dir, max_unseen_runs=2)
+    with TestClient(app2) as client2:
+        doms2 = client2.get("/api/domains").json()["domains"]
+        ids2 = {d["domain_id"] for d in doms2}
+        assert unseen_did in ids2
+        assert tiny_did in ids2
+        assert client2.get("/api/kpis", params={"domain": unseen_did}).json()["case_counts"]["n_total_cases"] == 25
+
+        # Upload a 3rd run -> eviction limit max_unseen_runs=2 evicts oldest run from memory + disk
+        two_cids = set(holdout_cids[1:3])
+        batch_2 = tmp_path / "small_2.xlsx"
+        _write_xlsx_tables(
+            batch_2,
+            raw_ev[raw_ev["case_id"].astype(str).isin(two_cids)].copy(),
+            raw_cs[raw_cs["case_id"].astype(str).isin(two_cids)].copy(),
+        )
+        r_u2 = client2.post(
+            "/api/unseen/run",
+            data={"domain": did},
+            files={"file": (batch_2.name, batch_2.read_bytes(), "application/octet-stream")},
+        )
+        assert r_u2.status_code == 200
+        third_did = r_u2.json()["domain_id"]
+        doms_after_evict = [d for d in client2.get("/api/domains").json()["domains"] if d["is_unseen"]]
+        assert len(doms_after_evict) == 2
+        assert {d["domain_id"] for d in doms_after_evict} == {tiny_did, third_did}
+        assert len(list(unseen_dir.glob("unseen-*.json"))) == 2
+
+        # DELETE /api/unseen/{run_id} removes from memory and disk
+        del_r = client2.delete(f"/api/unseen/{r_u2.json()['run_id']}")
+        assert del_r.status_code == 200
+        assert del_r.json()["deleted"] is True
+        assert del_r.json()["remaining_unseen_runs"] == 1
+        assert client2.get("/api/kpis", params={"domain": third_did}).status_code == 404
+        assert not (unseen_dir / f"{third_did}.json").exists()
+

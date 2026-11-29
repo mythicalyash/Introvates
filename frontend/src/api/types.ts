@@ -3,8 +3,18 @@ import type { components } from './schema'
 export type ApiSchemas = components['schemas']
 
 export type ResponseMeta = ApiSchemas['ResponseMeta']
-export type DomainCatalogItem = ApiSchemas['DomainCatalogItem']
-export type DomainsResponse = ApiSchemas['DomainsResponse']
+export type DomainCatalogItem = ApiSchemas['DomainCatalogItem'] & {
+  label?: string
+  is_unseen?: boolean
+  parent_domain?: string | null
+  run_id?: string | null
+  created_at?: string | null
+  n_cases?: number | null
+}
+export type DomainsResponse = {
+  meta: ResponseMeta
+  domains: DomainCatalogItem[]
+}
 export type AssumptionsPayload = ApiSchemas['AssumptionsPayload']
 export type AssumptionsPatchPayload = ApiSchemas['AssumptionsPatchPayload']
 export type AssumptionsResponse = ApiSchemas['AssumptionsResponse']
@@ -124,6 +134,14 @@ export interface KpisData {
     epistemic_type: string
     note: string
   }
+  evidence_summary?: {
+    mode: string
+    n_total_cases: number
+    n_complete_cases: number
+    min_sample_threshold: number
+    insufficient_evidence: boolean
+    evidence_note: string
+  } | null
 }
 
 export interface GraphRelatedFinding {
@@ -616,6 +634,8 @@ export interface RecommendationItem {
     [key: string]: unknown
   }
   confidence: 'high' | 'medium' | 'low' | string
+  insufficient_evidence?: boolean
+  evidence_note?: string | null
   epistemic_type: string
   summary: string
   caveat: string
@@ -626,6 +646,8 @@ export interface RecommendationsData {
   ranking_rule: string
   cost_assumptions: SimulationData['cost_assumptions']
   recommendations: RecommendationItem[]
+  insufficient_evidence?: boolean
+  evidence_note?: string | null
   epistemic_type: string
 }
 
@@ -759,6 +781,14 @@ export interface SchemaDetectionPayload {
 
 export interface UnseenRunData {
   meta: ResponseMeta
+  run_id?: string
+  domain_id?: string
+  label?: string
+  parent_domain?: string
+  created_at?: string
+  n_cases?: number
+  baseline_version?: string
+  is_unseen?: boolean
   rows: Array<{
     case_id: string
     ordered_path: string[]

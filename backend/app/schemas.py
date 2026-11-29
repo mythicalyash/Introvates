@@ -58,9 +58,15 @@ class HealthStatusResponse(BaseModel):
 
 
 class DomainCatalogItem(BaseModel):
-    """Summary entry for a loaded domain in GET /api/domains."""
+    """Summary entry for a loaded or registered unseen dataset in GET /api/domains."""
 
     domain_id: str
+    label: str = ""
+    is_unseen: bool = False
+    parent_domain: str | None = None
+    run_id: str | None = None
+    created_at: str | None = None
+    n_cases: int | None = None
     source_file: str
     analysis_id: str
     baseline_version: str
@@ -104,6 +110,7 @@ class KpisResponse(BaseModel):
     time_split: dict[str, Any]
     sla_metrics: dict[str, Any]
     cost_metrics: dict[str, Any]
+    evidence_summary: dict[str, Any] | None = None
 
 
 class ProcessGraphResponse(BaseModel):
@@ -148,6 +155,8 @@ class DeviationsResponse(BaseModel):
     candidate_beneficial_patterns: list[dict[str, Any]]
     harmful_patterns: list[dict[str, Any]]
     cases_needing_review: list[str]
+    insufficient_evidence: bool | None = None
+    evidence_note: str | None = None
     epistemic_type: str
 
 
@@ -192,6 +201,7 @@ class RadarDimensionSchema(BaseModel):
     inputs: dict[str, float | int | str | None]
     epistemic_type: Literal["observed fact", "computed statistic", "assumption"]
     note: str
+    insufficient_evidence: bool | None = None
 
 
 class HealthRadarResponse(BaseModel):
@@ -201,6 +211,8 @@ class HealthRadarResponse(BaseModel):
     dimensions: list[RadarDimensionSchema]
     overall_score: float | None
     baseline_overall_score: float | None = None
+    insufficient_evidence: bool | None = None
+    evidence_note: str | None = None
     epistemic_type: str
 
 
@@ -217,6 +229,9 @@ class VolumeHeatmapResponse(BaseModel):
     max_cell_count: int
     max_avg_wait_minutes: float | None = None
     cells: list[dict[str, Any]]
+    n_cases: int | None = None
+    insufficient_evidence: bool | None = None
+    evidence_note: str | None = None
     epistemic_type: str
 
 
@@ -266,10 +281,27 @@ class UnseenRunResponse(BaseModel):
     """Response schema for POST /api/unseen/run using frozen domain baseline."""
 
     meta: ResponseMeta
+    run_id: str
+    domain_id: str
+    label: str
+    parent_domain: str
+    created_at: str
+    n_cases: int
+    baseline_version: str
+    is_unseen: bool = True
     rows: list[UnseenCaseRowSchema]
     quality_summary: dict[str, Any]
     batch_summary: dict[str, Any]
     exports: dict[str, str]
+
+
+class DeleteUnseenResponse(BaseModel):
+    """Response schema for DELETE /api/unseen/{run_id}."""
+
+    deleted: bool
+    run_id: str
+    domain_id: str
+    remaining_unseen_runs: int
 
 
 class SimulationPayload(BaseModel):
@@ -305,6 +337,8 @@ class SimulationResponse(BaseModel):
     compliance_warnings: list[dict[str, Any]]
     affected_cases_sample: list[dict[str, Any]]
     supporting_event_ids: list[str]
+    insufficient_evidence: bool | None = None
+    evidence_note: str | None = None
     epistemic_type: str
     caveat: str
 
@@ -316,6 +350,8 @@ class RecommendationsResponse(BaseModel):
     ranking_rule: str
     cost_assumptions: dict[str, Any]
     recommendations: list[dict[str, Any]]
+    insufficient_evidence: bool | None = None
+    evidence_note: str | None = None
     epistemic_type: str
 
 

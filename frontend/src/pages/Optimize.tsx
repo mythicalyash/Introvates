@@ -163,20 +163,25 @@ export function Optimize() {
                             epistemicType={rec.epistemic_type}
                             n={rec.evidence.sample_size_n}
                           />
+                          {rec.insufficient_evidence ? (
+                            <Badge tone="amber">Insufficient evidence</Badge>
+                          ) : null}
                         </div>
                         <h3 className="text-sm font-semibold text-text-primary">
                           {rec.title}
                         </h3>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => openRecommendationInDrawer(rec)}
-                        className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-rail px-3 py-1.5 text-[11px] font-medium text-white transition hover:bg-rail-hover"
-                      >
-                        <Sparkles className="h-3 w-3 text-primary" />
-                        Simulate in Drawer
-                      </button>
+                      {rec.simulation_spec || rec.target.activity ? (
+                        <button
+                          type="button"
+                          onClick={() => openRecommendationInDrawer(rec)}
+                          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-rail px-3 py-1.5 text-[11px] font-medium text-white transition hover:bg-rail-hover"
+                        >
+                          <Sparkles className="h-3 w-3 text-primary" />
+                          Simulate in Drawer
+                        </button>
+                      ) : null}
                     </div>
 
                     <p className="text-text-secondary">{rec.summary}</p>
