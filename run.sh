@@ -84,6 +84,7 @@ fi
 echo "[3/3] Starting Vite frontend on http://127.0.0.1:$FRONTEND_PORT ..."
 (
   cd "$ROOT_DIR/frontend" && \
+  BACKEND_PORT="$BACKEND_PORT" \
   exec npm run dev -- --host 127.0.0.1 --port "$FRONTEND_PORT" --strictPort
 ) &
 FRONTEND_PID=$!

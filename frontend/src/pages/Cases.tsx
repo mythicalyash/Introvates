@@ -5,6 +5,7 @@ import { useSearchParams } from 'react-router-dom'
 import type { MlCaseScoreItem } from '../api/types'
 import { computeCaseBadges } from '../components/domain/caseBadges'
 import { CaseDetailDrawer } from '../components/domain/CaseDetailDrawer'
+import { getFindingLabel } from '../components/domain/findingDisplay'
 import { Badge } from '../components/ui/Badge'
 import { Card } from '../components/ui/Card'
 import { useCases, type CasesQueryParams } from '../hooks/useCaseHooks'
@@ -280,9 +281,7 @@ export function Cases() {
                         : 'border-border bg-bg-app text-text-secondary hover:border-primary/60 hover:text-text-primary'
                     }`}
                   >
-                    <span className="font-mono text-[10px]">
-                      {f.finding_type}
-                    </span>
+                    <span>{getFindingLabel(f.finding_type)}</span>
                     <span className="rounded-full bg-bg-card/90 px-1.5 text-[10px] text-text-primary tabular-nums">
                       {f.distinct_cases}
                     </span>

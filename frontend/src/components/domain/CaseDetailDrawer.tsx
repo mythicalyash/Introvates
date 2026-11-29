@@ -7,6 +7,7 @@ import { Badge, EpistemicBadge } from '../ui/Badge'
 import { ErrorState } from '../ui/ErrorState'
 import { Skeleton } from '../ui/Skeleton'
 import { computeCaseBadges } from './caseBadges'
+import { formatEventChipMeta, formatFindingForDisplay } from './findingDisplay'
 import { ResourceSwimlaneTimeline } from './ResourceSwimlaneTimeline'
 
 export function CaseDetailDrawer({
@@ -47,6 +48,9 @@ export function CaseDetailDrawer({
 
   const detail = detailQuery.data
   const highlightedSet = new Set(highlightedIds)
+  const eventById = new Map(
+    (detail?.events ?? []).map((ev) => [ev.event_id, ev]),
+  )
   const mlScore = mlEnabled
     ? mlScoresQuery.data?.scores.find((s) => s.case_id === detail?.case_id) ?? null
     : null
@@ -301,11 +305,12 @@ export function CaseDetailDrawer({
                 ) : (
                   detail.conformance.findings.map((f, idx) => {
                     const isActive = activeFindingIdx === idx
+                    const simple = formatFindingForDisplay(f)
                     return (
                       <div
                         key={idx}
                         onClick={() =>
-                          toggleHighlight(f.event_ids, f.finding_type, idx)
+                          toggleHighlight(f.event_ids, simple.label, idx)
                         }
                         className={`cursor-pointer rounded-xl border p-3.5 text-xs transition ${
                           isActive
@@ -324,44 +329,60 @@ export function CaseDetailDrawer({
                                     : 'amber'
                               }
                             >
-                              {f.finding_type}
+                              {simple.label}
                             </Badge>
                             <span className="inline-flex items-center gap-1 text-[11px] font-medium text-primary-dark">
                               <Crosshair className="h-3 w-3" />
                               {isActive
                                 ? 'Highlighted on timeline'
-                                : 'Highlight evidence'}
+                                : 'Highlight on timeline'}
                             </span>
                           </div>
                           <span className="text-[11px] text-text-muted">
-                            {f.event_ids.length} evidence event(s)
+                            {f.event_ids.length} log row(s)
                           </span>
                         </div>
                         <p className="mt-1.5 font-medium text-text-primary">
-                          {f.reason}
+                          {simple.reason}
                         </p>
                         <div className="mt-1 grid gap-1 text-[11px] text-text-secondary sm:grid-cols-2">
-                          <span>Expected: {f.expected}</span>
-                          <span>Observed: {f.observed}</span>
+                          <span>
+                            {simple.expectedLabel}: {simple.expectedValue}
+                          </span>
+                          <span>
+                            {simple.observedLabel}: {simple.observedValue}
+                          </span>
                         </div>
-                        <div className="mt-2 flex flex-wrap gap-1">
-                          {f.event_ids.map((eid) => (
-                            <button
-                              key={eid}
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                toggleHighlight([eid], `Event ${eid}`)
-                              }}
-                              className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
-                                highlightedSet.has(eid)
-                                  ? 'border-primary-dark bg-primary text-stone-950 font-semibold'
-                                  : 'border-border bg-bg-card text-text-secondary hover:border-primary'
-                              }`}
-                            >
-                              {eid}
-                            </button>
-                          ))}
+                        <div className="mt-2 space-y-1">
+                          <div className="text-[10px] text-text-muted">
+                            Proof from event log (click a row ID to highlight):
+                          </div>
+                          <div className="flex flex-wrap gap-1">
+                            {f.event_ids.map((eid) => {
+                              const chip = formatEventChipMeta(
+                                eid,
+                                eventById.get(eid),
+                              )
+                              return (
+                                <button
+                                  key={eid}
+                                  type="button"
+                                  title={chip.tooltip}
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    toggleHighlight([eid], chip.tooltip)
+                                  }}
+                                  className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
+                                    highlightedSet.has(eid)
+                                      ? 'border-primary-dark bg-primary text-stone-950 font-semibold'
+                                      : 'border-border bg-bg-card text-text-secondary hover:border-primary'
+                                  }`}
+                                >
+                                  {chip.chipText}
+                                </button>
+                              )
+                            })}
+                          </div>
                         </div>
                       </div>
                     )
@@ -458,9 +479,16 @@ export function CaseDetailDrawer({
                   </div>
                 </div>
                 <div className="space-y-1.5 text-text-secondary leading-relaxed">
-                  {detail.narrative.paragraphs.map((p, idx) => (
-                    <p key={idx}>{p}</p>
-                  ))}
+                  {detail.narrative.paragraphs.map((p, idx) => {
+                    const text =
+                      p.startsWith('Detected ') &&
+                      detail.conformance.findings.length > 0
+                        ? `Found ${detail.conformance.findings.length} issue(s): ${detail.conformance.findings
+                            .map((f) => formatFindingForDisplay(f).reason)
+                            .join(' ')}`
+                        : p
+                    return <p key={idx}>{text}</p>
+                  })}
                 </div>
               </div>
 

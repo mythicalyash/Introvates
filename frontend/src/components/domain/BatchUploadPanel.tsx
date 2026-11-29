@@ -44,6 +44,7 @@ import { Badge, ConformanceBadge, ImpactBadge } from '../ui/Badge'
 import { Card } from '../ui/Card'
 import { ErrorState } from '../ui/ErrorState'
 import { QualityReportPanel } from '../ui/QualityReportPanel'
+import { formatFindingForDisplay, getFindingLabel } from './findingDisplay'
 
 const ACCEPTED_EXTENSIONS = ['.xlsx', '.csv']
 const RAW_MAX_UPLOAD_MB = Number(import.meta.env.VITE_MAX_UPLOAD_MB ?? 25)
@@ -885,7 +886,7 @@ export function BatchUploadPanel({
                                   <div className="flex flex-wrap gap-1">
                                     {row.findings.map((f, idx) => (
                                       <Badge key={idx} tone="amber">
-                                        {f.finding_type} ({f.event_ids.length} ev)
+                                        {getFindingLabel(f.finding_type)} ({f.event_ids.length} log rows)
                                       </Badge>
                                     ))}
                                   </div>
@@ -933,28 +934,41 @@ export function BatchUploadPanel({
 
                                   {row.findings.length > 0 ? (
                                     <div className="space-y-1.5">
-                                      {row.findings.map((f, idx) => (
-                                        <div
-                                          key={idx}
-                                          className="rounded-lg border border-border bg-bg-card px-3 py-2"
-                                        >
-                                          <div className="flex items-center justify-between gap-2">
-                                            <span className="font-mono font-semibold text-text-primary">
-                                              {f.finding_type}
-                                            </span>
-                                            <Badge tone="neutral">
-                                              {f.severity}
-                                            </Badge>
+                                      {row.findings.map((f, idx) => {
+                                        const simple = formatFindingForDisplay(f)
+                                        return (
+                                          <div
+                                            key={idx}
+                                            className="rounded-lg border border-border bg-bg-card px-3 py-2"
+                                          >
+                                            <div className="flex items-center justify-between gap-2">
+                                              <span className="font-semibold text-text-primary">
+                                                {simple.label}
+                                              </span>
+                                              <Badge tone="neutral">
+                                                {f.severity}
+                                              </Badge>
+                                            </div>
+                                            <p className="mt-0.5 text-text-secondary">
+                                              {simple.reason}
+                                            </p>
+                                            <div className="mt-1 grid gap-1 text-[11px] text-text-muted sm:grid-cols-2">
+                                              <span>
+                                                {simple.expectedLabel}:{' '}
+                                                {simple.expectedValue}
+                                              </span>
+                                              <span>
+                                                {simple.observedLabel}:{' '}
+                                                {simple.observedValue}
+                                              </span>
+                                            </div>
+                                            <div className="mt-1 font-mono text-[10px] text-text-muted">
+                                              Proof log row IDs:{' '}
+                                              {f.event_ids.join(', ')}
+                                            </div>
                                           </div>
-                                          <p className="mt-0.5 text-text-secondary">
-                                            {f.reason}
-                                          </p>
-                                          <div className="mt-1 font-mono text-[10px] text-text-muted">
-                                            finding event_ids:{' '}
-                                            {f.event_ids.join(', ')}
-                                          </div>
-                                        </div>
-                                      ))}
+                                        )
+                                      })}
                                     </div>
                                   ) : null}
 
