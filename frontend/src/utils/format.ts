@@ -3,8 +3,15 @@ import type { EpistemicType } from '../api/types'
 /**
  * Derive a clean human label from any backend domain_id without hardcoding domain names.
  */
-export function formatDomainLabel(domainId: string | null | undefined): string {
+export function formatDomainLabel(
+  domainId: string | null | undefined,
+  explicitLabel?: string | null,
+): string {
+  if (explicitLabel && explicitLabel.trim()) return explicitLabel.trim()
   if (!domainId) return 'No Dataset Selected'
+  if (domainId.startsWith('unseen-')) {
+    return `Unseen run (${domainId.slice('unseen-'.length)})`
+  }
   const stripped = domainId.replace(/^PS\d+_\d+_/i, '')
   return stripped.replace(/[_-]+/g, ' ').trim() || domainId
 }

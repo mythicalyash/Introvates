@@ -204,3 +204,21 @@ export async function apiMultipart<T>(
   }
   return (await res.json()) as T
 }
+
+export async function apiDelete<T>(
+  path: string,
+  params?: Record<string, QueryValue>,
+): Promise<T> {
+  const res = await fetchWithTimeout(
+    buildUrl(path, params),
+    {
+      method: 'DELETE',
+      headers: { Accept: 'application/json' },
+    },
+    DEFAULT_TIMEOUT_MS,
+  )
+  if (!res.ok) {
+    throw await parseErrorResponse(res)
+  }
+  return (await res.json()) as T
+}

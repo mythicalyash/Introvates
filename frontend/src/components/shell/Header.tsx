@@ -45,7 +45,12 @@ export function Header() {
               </h1>
               {activeDomain ? (
                 <span className="rounded-full border border-border bg-bg-card px-2.5 py-0.5 text-[11px] font-medium text-text-secondary">
-                  {formatDomainLabel(activeDomain)}
+                  {formatDomainLabel(activeDomain, currentDomain?.label)}
+                </span>
+              ) : null}
+              {currentDomain?.is_unseen ? (
+                <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-900">
+                  Apply Mode · Frozen Baseline
                 </span>
               ) : null}
             </div>

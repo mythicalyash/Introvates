@@ -204,6 +204,18 @@ def compute_kpis_view(
     n_complete = len(complete_traces)
     n_incomplete = n_total - n_complete
 
+    min_samples = assumptions.min_transition_samples
+    std_p50_ref = (
+        baseline.standard_elapsed_minutes.p50
+        if baseline.standard_elapsed_minutes is not None
+        else None
+    )
+    std_p90_ref = (
+        baseline.standard_elapsed_minutes.p90
+        if baseline.standard_elapsed_minutes is not None
+        else None
+    )
+    cycle_insuff = n_complete < min_samples
     if complete_traces:
         comp_s = pd.Series([tr.elapsed_minutes for tr in complete_traces], dtype="float64")
         cycle_time = {
@@ -214,15 +226,13 @@ def compute_kpis_view(
             "min_elapsed_minutes": float(comp_s.min()),
             "max_elapsed_minutes": float(comp_s.max()),
             "total_elapsed_minutes": float(comp_s.sum()),
-            "standard_p50_minutes": (
-                baseline.standard_elapsed_minutes.p50
-                if baseline.standard_elapsed_minutes is not None
-                else None
-            ),
-            "standard_p90_minutes": (
-                baseline.standard_elapsed_minutes.p90
-                if baseline.standard_elapsed_minutes is not None
-                else None
+            "standard_p50_minutes": std_p50_ref,
+            "standard_p90_minutes": std_p90_ref,
+            "insufficient_evidence": cycle_insuff,
+            "evidence_note": (
+                f"insufficient evidence: n={n_complete} complete cases below min={min_samples}"
+                if cycle_insuff
+                else f"n={n_complete} complete cases meets min={min_samples}"
             ),
             "epistemic_type": "computed statistic",
         }
@@ -235,8 +245,10 @@ def compute_kpis_view(
             "min_elapsed_minutes": None,
             "max_elapsed_minutes": None,
             "total_elapsed_minutes": 0.0,
-            "standard_p50_minutes": None,
-            "standard_p90_minutes": None,
+            "standard_p50_minutes": std_p50_ref,
+            "standard_p90_minutes": std_p90_ref,
+            "insufficient_evidence": True,
+            "evidence_note": f"insufficient evidence: 0 complete cases evaluated (min={min_samples})",
             "epistemic_type": "computed statistic",
         }
 
@@ -348,6 +360,7 @@ def compute_kpis_view(
             ),
         }
 
+    cohort_insuff = n_total < min_samples or n_complete < min_samples
     return {
         "case_counts": {
             "n_total_cases": n_total,
@@ -366,6 +379,12 @@ def compute_kpis_view(
             "conformant_rate_complete": ((std_cnt + auth_cnt) / n_complete) if n_complete > 0 else None,
             "deviating_rate_complete": (dev_cnt / n_complete) if n_complete > 0 else None,
             "impact_counts": {lbl: int(impact_counts.get(lbl, 0)) for lbl in ALL_IMPACT_LABELS},
+            "insufficient_evidence": n_complete < min_samples,
+            "evidence_note": (
+                f"insufficient evidence: n={n_complete} complete cases below min={min_samples}"
+                if n_complete < min_samples
+                else f"n={n_complete} complete cases evaluated against frozen baseline"
+            ),
             "epistemic_type": "computed statistic",
         },
         "findings_summary": {
@@ -382,6 +401,12 @@ def compute_kpis_view(
             "mean_extra_minutes_per_rework_case": analytics.rework.mean_extra_minutes_per_rework_case,
             "per_activity_repeat_counts": dict(analytics.rework.per_activity_repeat_counts),
             "supporting_event_ids": list(analytics.rework.event_ids),
+            "insufficient_evidence": analytics.rework.n_evaluated_cases < min_samples,
+            "evidence_note": (
+                f"insufficient evidence: n={analytics.rework.n_evaluated_cases} evaluated cases below min={min_samples}"
+                if analytics.rework.n_evaluated_cases < min_samples
+                else f"n={analytics.rework.n_evaluated_cases} evaluated cases"
+            ),
             "epistemic_type": analytics.rework.epistemic_type,
         },
         "time_split": {
@@ -395,6 +420,7 @@ def compute_kpis_view(
                     "to_activity": analytics.bottlenecks[0].to_activity,
                     "total_delay_minutes": analytics.bottlenecks[0].total_delay_minutes,
                     "p90_wait_minutes": analytics.bottlenecks[0].p90_wait_minutes,
+                    "insufficient_evidence": analytics.bottlenecks[0].insufficient_evidence,
                     "event_ids": list(analytics.bottlenecks[0].event_ids),
                 }
                 if analytics.bottlenecks
@@ -404,6 +430,18 @@ def compute_kpis_view(
         },
         "sla_metrics": sla_metrics,
         "cost_metrics": cost_metrics,
+        "evidence_summary": {
+            "mode": analytics.mode,
+            "n_total_cases": n_total,
+            "n_complete_cases": n_complete,
+            "min_sample_threshold": min_samples,
+            "insufficient_evidence": cohort_insuff,
+            "evidence_note": (
+                f"insufficient evidence: complete cohort n={n_complete} (total n={n_total}) below min={min_samples}; using frozen baseline distribution"
+                if cohort_insuff
+                else f"Cohort n={n_complete} complete / n={n_total} total compared against frozen baseline distribution"
+            ),
+        },
     }
 
 
@@ -464,6 +502,7 @@ def compute_process_graph_view(
     layer: Literal["observed", "standard", "diff"],
     *,
     conformances: list[CaseConformance] | None = None,
+    min_samples: int = 3,
 ) -> dict[str, Any]:
     """Compose observed, standard SOP, or structural diff process map layers."""
     controls_norm, std_acts_norm, alt_acts_norm, std_edges, alt_edges, sop_nodes_ordered = (
@@ -761,16 +800,21 @@ def compute_process_graph_view(
     bn_rank_by_pair = {
         (b.from_activity, b.to_activity): b.rank for b in analytics.bottlenecks
     }
-    timed_waits = sorted(
-        float(e["mean_wait_minutes"])
-        for e in edges_out
-        if e["mean_wait_minutes"] is not None
-    )
-    p50_edge_wait = (
-        float(pd.Series(timed_waits, dtype="float64").quantile(0.50, interpolation="linear"))
-        if timed_waits
-        else None
-    )
+    use_frozen_wait_ref = analytics.mode == "apply" and bool(baseline.transition_waits)
+    if use_frozen_wait_ref:
+        ref_means = sorted(float(stat.mean) for stat in baseline.transition_waits.values())
+        ref_p50_edge = float(baseline.global_transition_wait.p50)
+    else:
+        ref_means = sorted(
+            float(e["mean_wait_minutes"])
+            for e in edges_out
+            if e["mean_wait_minutes"] is not None
+        )
+        ref_p50_edge = (
+            float(pd.Series(ref_means, dtype="float64").quantile(0.50, interpolation="linear"))
+            if ref_means
+            else None
+        )
 
     for e_dict in edges_out:
         from_act = e_dict["from_activity"]
@@ -786,9 +830,9 @@ def compute_process_graph_view(
             and dst_idx < src_idx
         )
         mw = e_dict.get("mean_wait_minutes")
-        if mw is not None and timed_waits:
-            le_cnt = sum(1 for v in timed_waits if v <= float(mw))
-            wait_pct = le_cnt / len(timed_waits)
+        if mw is not None and ref_means:
+            le_cnt = sum(1 for v in ref_means if v <= float(mw))
+            wait_pct = le_cnt / len(ref_means)
         else:
             wait_pct = None
 
@@ -797,26 +841,51 @@ def compute_process_graph_view(
         elif e_dict.get("exceeds_baseline_p90") is True:
             wait_sev = "critical"
         elif (
-            (p50_edge_wait is not None and float(mw) >= p50_edge_wait)
-            or (
+            (
                 e_dict.get("delta_vs_baseline_p50_wait") is not None
                 and float(e_dict["delta_vs_baseline_p50_wait"]) > 0
+            )
+            or (
+                e_dict.get("delta_vs_baseline_p50_wait") is None
+                and ref_p50_edge is not None
+                and float(mw) >= ref_p50_edge
+            )
+            or (
+                not use_frozen_wait_ref
+                and ref_p50_edge is not None
+                and float(mw) >= ref_p50_edge
             )
         ):
             wait_sev = "elevated"
         else:
             wait_sev = "low"
 
+        freq_val = int(e_dict.get("frequency", 0))
+        insuff = freq_val < min_samples
         e_dict["is_rework_edge"] = is_rework
         e_dict["wait_percentile"] = wait_pct
         e_dict["wait_severity"] = wait_sev
         e_dict["bottleneck_rank"] = bn_rank_by_pair.get((from_act, to_act))
+        e_dict["insufficient_evidence"] = insuff
+        e_dict["evidence_note"] = (
+            f"insufficient evidence: n={freq_val} transitions below min={min_samples}"
+            if insuff
+            else f"n={freq_val} transitions meets min={min_samples}"
+        )
         e_dict["related_findings"] = _finalize_findings(
             edge_finding_buckets.get((src_n, dst_n))
         )
 
     summary = {
         "layer": layer,
+        "mode": analytics.mode,
+        "n_cases": analytics.n_total_cases,
+        "insufficient_evidence": analytics.n_total_cases < min_samples,
+        "evidence_note": (
+            f"insufficient evidence: cohort n={analytics.n_total_cases} below min={min_samples}"
+            if analytics.n_total_cases < min_samples
+            else f"Observed across n={analytics.n_total_cases} cases"
+        ),
         "total_nodes": len(nodes_out),
         "total_edges": len(edges_out),
         "rework_edges": sum(1 for e in edges_out if e["is_rework_edge"]),
@@ -845,6 +914,7 @@ def compute_deviations_view(
     baseline: BaselineStats,
     *,
     example_case_limit: int = 5,
+    min_samples: int = 3,
 ) -> dict[str, Any]:
     """Aggregate deviation findings, impact classes, and candidate-beneficial variants."""
     trace_by_id = {tr.case_id: tr for tr in traces}
@@ -936,6 +1006,12 @@ def compute_deviations_view(
             if impact_map
             else None
         )
+        insuff_ft = n_cases_ft < min_samples
+        ft_note = (
+            f"{note} (insufficient evidence: n={n_cases_ft} below min={min_samples})"
+            if insuff_ft
+            else note
+        )
         finding_rows.append(
             {
                 "finding_type": ft,
@@ -947,10 +1023,11 @@ def compute_deviations_view(
                 "delta_vs_baseline_median_minutes": delta_med,
                 "impact_counts": impact_map,
                 "primary_impact": primary_imp,
+                "insufficient_evidence": insuff_ft,
                 "example_case_ids": ex_cases,
                 "event_ids": _unique_preserve(fb["event_ids"]),
                 "epistemic_type": "computed statistic",
-                "note": note,
+                "note": ft_note,
             }
         )
 
@@ -964,6 +1041,7 @@ def compute_deviations_view(
             if comp_vals
             else None
         )
+        insuff_imp = len(ib["cases"]) < min_samples
         impact_rows.append(
             {
                 "impact": imp,
@@ -971,9 +1049,13 @@ def compute_deviations_view(
                 "n_complete_cases": len(comp_vals),
                 "mean_elapsed_minutes": mean_el,
                 "median_elapsed_minutes": med_el,
+                "insufficient_evidence": insuff_imp,
                 "example_case_ids": ib["cases"][:example_case_limit],
                 "epistemic_type": "computed statistic",
-                "note": f"Impact '{imp}' covers n={len(ib['cases'])} cases (n={len(comp_vals)} complete).",
+                "note": (
+                    f"Impact '{imp}' covers n={len(ib['cases'])} cases (n={len(comp_vals)} complete)"
+                    + (f"; insufficient evidence below min={min_samples}." if insuff_imp else ".")
+                ),
             }
         )
 
@@ -984,6 +1066,7 @@ def compute_deviations_view(
         mean_el = float(s.mean())
         med_el = float(s.quantile(0.50, interpolation="linear"))
         all_eids = _unique_preserve([eid for tr, _ in items for eid in tr.event_ids])
+        insuff_cand = len(items) < min_samples
         candidate_patterns.append(
             {
                 "path": list(path_tup),
@@ -993,13 +1076,19 @@ def compute_deviations_view(
                 "baseline_median_minutes": baseline_ref_med,
                 "mean_minutes_faster_than_median": baseline_ref_med - mean_el,
                 "needs_human_approval": True,
+                "insufficient_evidence": insuff_cand,
                 "example_case_ids": [tr.case_id for tr, _ in items[:example_case_limit]],
                 "event_ids": all_eids,
                 "epistemic_type": "computed statistic",
                 "note": (
                     f"Candidate beneficial path (n={len(items)} compliant complete cases, zero skipped mandatory controls) "
                     f"is associated with {baseline_ref_med - mean_el:.1f} min shorter turnaround vs baseline median; "
-                    f"requires explicit human authorization before policy promotion."
+                    + (
+                        f"insufficient evidence below min={min_samples}; "
+                        if insuff_cand
+                        else ""
+                    )
+                    + "requires explicit human authorization before policy promotion."
                 ),
             }
         )
@@ -1009,29 +1098,43 @@ def compute_deviations_view(
         comp_vals = [tr.elapsed_minutes for tr, _ in items if tr.status == "complete"]
         mean_el = float(pd.Series(comp_vals, dtype="float64").mean()) if comp_vals else None
         eids = _unique_preserve([eid for _, c in items for f in c.findings for eid in f.event_ids])
+        insuff_harm = len(items) < min_samples
         harmful_patterns.append(
             {
                 "finding_signature": list(f_sig),
                 "n_cases": len(items),
                 "n_complete_cases": len(comp_vals),
                 "mean_elapsed_minutes": mean_el,
+                "insufficient_evidence": insuff_harm,
                 "example_case_ids": [tr.case_id for tr, _ in items[:example_case_limit]],
                 "event_ids": eids,
                 "epistemic_type": "computed statistic",
                 "note": (
                     f"Harmful pattern ({', '.join(f_sig)}) observed in n={len(items)} cases; "
-                    f"involves skipped mandatory control or uncompliant fast path."
+                    + (
+                        f"insufficient evidence below min={min_samples}; "
+                        if insuff_harm
+                        else ""
+                    )
+                    + "involves skipped mandatory control or uncompliant fast path."
                 ),
             }
         )
 
     cases_needing_review = sorted(c.case_id for c in conf_sorted if c.needs_human_approval)
+    cohort_insuff = len(traces) < min_samples
     return {
         "by_finding_type": finding_rows,
         "by_impact": impact_rows,
         "candidate_beneficial_patterns": candidate_patterns,
         "harmful_patterns": harmful_patterns,
         "cases_needing_review": cases_needing_review,
+        "insufficient_evidence": cohort_insuff,
+        "evidence_note": (
+            f"insufficient evidence: n={len(traces)} evaluated cases below min={min_samples}"
+            if cohort_insuff
+            else f"Evaluated n={len(traces)} cases against frozen baseline median {baseline_ref_med:.1f} min"
+        ),
         "epistemic_type": "computed statistic",
     }
 
@@ -1188,6 +1291,30 @@ def _score_radar_cohort(
     }
 
 
+def compute_radar_baseline_scores(
+    traces: list[CaseTrace],
+    conformances: list[CaseConformance],
+    baseline: BaselineStats,
+    *,
+    events_df: pd.DataFrame | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Precompute baseline radar reference scores cleanly from public standard/complete cases."""
+    std_ids = {c.case_id for c in conformances if c.conformance == "STANDARD"}
+    if std_ids:
+        base_traces = [tr for tr in traces if tr.case_id in std_ids and tr.status == "complete"]
+    else:
+        base_traces = [tr for tr in traces if tr.status == "complete"]
+    base_ids = {tr.case_id for tr in base_traces}
+    base_confs = [c for c in conformances if c.case_id in base_ids]
+    return _score_radar_cohort(
+        base_traces,
+        base_confs,
+        baseline,
+        events_df=events_df,
+        fallback_workloads=None,
+    )
+
+
 def compute_health_radar_view(
     traces: list[CaseTrace],
     conformances: list[CaseConformance],
@@ -1195,8 +1322,10 @@ def compute_health_radar_view(
     baseline: BaselineStats,
     *,
     events_df: pd.DataFrame | None = None,
+    baseline_cohort_scores: dict[str, dict[str, Any]] | None = None,
+    min_samples: int = 3,
 ) -> dict[str, Any]:
-    """Compute the 6 normalized [0, 100] process health radar dimensions alongside baseline values."""
+    """Compute the 6 normalized [0, 100] process health radar dimensions alongside frozen baseline values."""
     cur_scores = _score_radar_cohort(
         traces,
         conformances,
@@ -1205,20 +1334,15 @@ def compute_health_radar_view(
         fallback_workloads=analytics.actor_workloads,
     )
 
-    std_ids = {c.case_id for c in conformances if c.conformance == "STANDARD"}
-    if std_ids:
-        base_traces = [tr for tr in traces if tr.case_id in std_ids and tr.status == "complete"]
+    if baseline_cohort_scores is not None:
+        base_scores = baseline_cohort_scores
     else:
-        base_traces = [tr for tr in traces if tr.status == "complete"]
-    base_ids = {tr.case_id for tr in base_traces}
-    base_confs = [c for c in conformances if c.case_id in base_ids]
-    base_scores = _score_radar_cohort(
-        base_traces,
-        base_confs,
-        baseline,
-        events_df=events_df,
-        fallback_workloads=None,
-    )
+        base_scores = compute_radar_baseline_scores(
+            traces,
+            conformances,
+            baseline,
+            events_df=events_df,
+        )
 
     base_ref_p50 = (
         baseline.standard_elapsed_minutes.p50
@@ -1333,14 +1457,27 @@ def compute_health_radar_view(
         },
     ]
 
+    for dim in dimensions:
+        insuff_dim = dim["value"] is None or int(dim["n"]) < min_samples
+        dim["insufficient_evidence"] = insuff_dim
+        if insuff_dim and "insufficient evidence" not in str(dim["note"]).casefold():
+            dim["note"] = f"insufficient evidence (n={dim['n']} < min={min_samples}): {dim['note']}"
+
     valid_scores = [float(d["value"]) for d in dimensions if d["value"] is not None]
     valid_base = [float(d["baseline_value"]) for d in dimensions if d["baseline_value"] is not None]
     overall_score = (sum(valid_scores) / len(valid_scores)) if valid_scores else None
     baseline_overall_score = (sum(valid_base) / len(valid_base)) if valid_base else None
+    cohort_insuff = overall_score is None or analytics.n_complete_cases < min_samples
     return {
         "dimensions": dimensions,
         "overall_score": overall_score,
         "baseline_overall_score": baseline_overall_score,
+        "insufficient_evidence": cohort_insuff,
+        "evidence_note": (
+            f"insufficient evidence: complete cohort n={analytics.n_complete_cases} below min={min_samples}; baseline polygon anchored to frozen baseline"
+            if cohort_insuff
+            else f"Evaluated across n={analytics.n_complete_cases} complete cases against frozen baseline reference"
+        ),
         "epistemic_type": "computed statistic",
     }
 
@@ -1351,6 +1488,7 @@ def compute_volume_heatmap_view(
     *,
     mode: Literal["weekday_hour", "activity_week"] = "weekday_hour",
     metric: Literal["events", "case_starts", "avg_wait"] = "events",
+    min_samples: int = 3,
 ) -> dict[str, Any]:
     """Compute a deterministic 2D UTC volume/wait grid across weekday/hour or activity/week."""
     if mode == "weekday_hour":
@@ -1437,6 +1575,7 @@ def compute_volume_heatmap_view(
                         "case_start_count": int(bucket_case_starts.get(key, 0)),
                         "avg_wait_minutes": avg_w,
                         "wait_interval_count": len(w_vals),
+                        "insufficient_evidence": (0 < len(w_vals) < min_samples) if metric == "avg_wait" else False,
                         "share": (cnt / total_count) if total_count > 0 else 0.0,
                         "sample_event_ids": _unique_preserve(sample_eids)[:5],
                     }
@@ -1451,6 +1590,13 @@ def compute_volume_heatmap_view(
             "max_cell_count": max_cell,
             "max_avg_wait_minutes": max_avg_wait,
             "cells": cells,
+            "n_cases": len(traces),
+            "insufficient_evidence": len(traces) < min_samples,
+            "evidence_note": (
+                f"insufficient evidence: n={len(traces)} cases below min={min_samples}"
+                if len(traces) < min_samples
+                else f"Observed across n={len(traces)} cases"
+            ),
             "epistemic_type": "observed fact" if metric != "avg_wait" else "computed statistic",
         }
 
@@ -1515,6 +1661,13 @@ def compute_volume_heatmap_view(
         "total_count": total_count,
         "max_cell_count": max_cell_aw,
         "cells": cells_aw,
+        "n_cases": len(traces),
+        "insufficient_evidence": len(traces) < min_samples,
+        "evidence_note": (
+            f"insufficient evidence: n={len(traces)} cases below min={min_samples}"
+            if len(traces) < min_samples
+            else f"Observed across n={len(traces)} cases"
+        ),
         "epistemic_type": "observed fact",
     }
 

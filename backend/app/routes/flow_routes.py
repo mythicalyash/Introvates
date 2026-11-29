@@ -36,6 +36,7 @@ def get_process_graph(
         snap.frozen_baseline,
         layer,
         conformances=snap.conformances,
+        min_samples=snap.assumptions.min_transition_samples,
     )
     return ProcessGraphResponse(meta=ResponseMeta(**snap.make_meta()), **body)
 
@@ -89,5 +90,6 @@ def get_deviations(
         snap.conformances,
         snap.traces,
         snap.frozen_baseline,
+        min_samples=snap.assumptions.min_transition_samples,
     )
     return DeviationsResponse(meta=ResponseMeta(**snap.make_meta()), **body)

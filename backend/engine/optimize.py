@@ -62,6 +62,7 @@ class OptimizationAssumptions:
     automation_speedup_pct: float = DEFAULT_AUTOMATION_SPEEDUP_PCT
     bootstrap_iterations: int = DEFAULT_BOOTSTRAP_ITERATIONS
     random_seed: int = DEFAULT_BOOTSTRAP_SEED
+    min_samples: int = 3
     epistemic_type: Literal["assumption"] = "assumption"
 
 
@@ -310,9 +311,6 @@ def simulate_intervention(
         key=lambda t: t.case_id,
     )
     incomplete_count = len(traces) - len(complete_traces)
-    if not complete_traces:
-        raise ValueError("Cannot run replay simulation without completed cases.")
-
     known_acts, known_edges = _known_vocab(traces, profile)
 
     if spec.target_type == "transition":
@@ -353,6 +351,74 @@ def simulate_intervention(
     if n_boot < 50:
         raise ValueError(f"bootstrap_iterations must be >= 50; got {n_boot}")
 
+    cap_target_min: float | None = None
+    if spec.target_type == "transition" and spec.action == "cap_to_baseline_p50":
+        src_label = "__OPENED__" if from_norm == "__opened__" else spec.from_activity
+        t_key = f"{src_label} -> {spec.to_activity}"
+        base_stat = baseline.transition_waits.get(t_key) or baseline.global_transition_wait
+        cap_target_min = float(base_stat.p50)
+
+    if not complete_traces:
+        zero_money = {
+            "hours_saved_per_case": 0.0,
+            "cost_saved_per_case": 0.0,
+            "annual_hours_saved": 0.0,
+            "annual_cost_savings": 0.0,
+            "annual_cost_savings_ci_95": [0.0, 0.0],
+            "epistemic_type": cost_info.epistemic_type,
+            "note": f"insufficient evidence: 0 completed cases available under {cost_info.note}",
+        }
+        empty_before = {
+            "n": 0,
+            "mean_minutes": 0.0,
+            "median_minutes": 0.0,
+            "p90_minutes": 0.0,
+            "epistemic_type": "computed statistic",
+        }
+        empty_after = {
+            **empty_before,
+            "mean_ci_95": [0.0, 0.0],
+            "median_ci_95": [0.0, 0.0],
+            "p90_ci_95": [0.0, 0.0],
+        }
+        empty_delta = {
+            "n": 0,
+            "mean_saved_minutes": 0.0,
+            "median_saved_minutes": 0.0,
+            "p90_saved_minutes": 0.0,
+            "mean_saved_ci_95": [0.0, 0.0],
+            "median_saved_ci_95": [0.0, 0.0],
+            "p90_saved_ci_95": [0.0, 0.0],
+            "bootstrap_iterations": n_boot,
+            "bootstrap_seed": seed,
+            "epistemic_type": "computed statistic",
+        }
+        return {
+            "spec": asdict(spec),
+            "n_evaluated_complete_cases": 0,
+            "n_incomplete_excluded": incomplete_count,
+            "n_affected_cases": 0,
+            "cap_target_minutes": cap_target_min,
+            "before": empty_before,
+            "after": empty_after,
+            "delta": empty_delta,
+            "money_saved": zero_money,
+            "cost_assumptions": asdict(cost_info),
+            "compliance_warnings": [],
+            "affected_cases_sample": [],
+            "supporting_event_ids": [],
+            "insufficient_evidence": True,
+            "evidence_note": (
+                f"insufficient evidence: 0 completed cases in cohort "
+                f"(excluded {incomplete_count} open cases)."
+            ),
+            "epistemic_type": "computed statistic",
+            "caveat": (
+                f"insufficient evidence: 0 completed cases out of n={len(traces)} total cases; "
+                "replay deltas require completed traces."
+            ),
+        }
+
     wait_factor = 1.0 - (spec.wait_speedup_pct / 100.0)
     proc_factor = 1.0 - (spec.processing_speedup_pct / 100.0)
 
@@ -360,13 +426,6 @@ def simulate_intervention(
     after_vals: list[float] = []
     affected_cases: list[dict[str, Any]] = []
     supporting_eids: list[str] = []
-
-    cap_target_min: float | None = None
-    if spec.target_type == "transition" and spec.action == "cap_to_baseline_p50":
-        src_label = "__OPENED__" if from_norm == "__opened__" else spec.from_activity
-        t_key = f"{src_label} -> {spec.to_activity}"
-        base_stat = baseline.transition_waits.get(t_key) or baseline.global_transition_wait
-        cap_target_min = float(base_stat.p50)
 
     for tr in complete_traces:
         before_el = float(tr.elapsed_minutes)
@@ -501,6 +560,12 @@ def simulate_intervention(
     }
 
     affected_cases.sort(key=lambda r: (-r["saved_minutes"], r["case_id"]))
+    sim_insuff = len(complete_traces) < cfg.min_samples or len(affected_cases) < cfg.min_samples
+    sim_ev_note = (
+        f"insufficient evidence: evaluated={len(complete_traces)} complete, affected={len(affected_cases)} below min={cfg.min_samples}"
+        if sim_insuff
+        else f"Evaluated across n={len(complete_traces)} complete cases (n={len(affected_cases)} affected)"
+    )
     return {
         "spec": asdict(spec),
         "n_evaluated_complete_cases": len(complete_traces),
@@ -515,11 +580,14 @@ def simulate_intervention(
         "compliance_warnings": compliance_warnings,
         "affected_cases_sample": affected_cases[:10],
         "supporting_event_ids": _unique_preserve(supporting_eids),
+        "insufficient_evidence": sim_insuff,
+        "evidence_note": sim_ev_note,
         "epistemic_type": "computed statistic",
         "caveat": (
             f"Deterministic replay over n={len(complete_traces)} completed cases "
             f"(excluded {incomplete_count} open cases per Policies!P4). "
-            "Observed wait/processing adjustments are associated with projected shifts assuming "
+            + (f"{sim_ev_note}. " if sim_insuff else "")
+            + "Observed wait/processing adjustments are associated with projected shifts assuming "
             "upstream/downstream steps remain unchanged."
         ),
     }
@@ -806,6 +874,64 @@ def generate_recommendations(
             }
         )
 
+    if not candidates:
+        fallback_act = (
+            profile.standard_paths[0].steps[0].activity
+            if profile.standard_paths and profile.standard_paths[0].steps
+            else None
+        )
+        fallback_eids = _unique_preserve([eid for tr in traces for eid in tr.event_ids])[:50]
+        candidates.append(
+            {
+                "action_id": "insufficient_evidence_summary",
+                "category": "insufficient_evidence",
+                "title": "Insufficient evidence for structural remediation",
+                "target": {"type": "domain", "activity": fallback_act},
+                "simulation_spec": None,
+                "projected_benefit": {
+                    "mean_saved_minutes_per_case": 0.0,
+                    "mean_saved_ci_95": [0.0, 0.0],
+                    "median_saved_minutes": 0.0,
+                    "p90_saved_minutes": 0.0,
+                    "annual_hours_saved": 0.0,
+                    "annual_cost_savings": 0.0,
+                    "annual_cost_savings_ci_95": [0.0, 0.0],
+                    "compliance_recovery_cases": 0,
+                },
+                "evidence": {
+                    "sample_size_n": n_comp,
+                    "evaluated_complete_n": n_comp,
+                    "example_case_ids": [tr.case_id for tr in traces[:5]],
+                    "event_ids": fallback_eids,
+                },
+                "confidence": "low",
+                "insufficient_evidence": True,
+                "evidence_note": (
+                    f"insufficient evidence: n={n_comp} completed cases (total n={len(traces)}) "
+                    f"yielded no remediable gaps exceeding min={cfg.min_samples}"
+                ),
+                "epistemic_type": "observed fact",
+                "summary": (
+                    f"insufficient evidence to rank optimization interventions "
+                    f"(evaluated n={n_comp} complete / n={len(traces)} total cases against frozen baseline)."
+                ),
+                "caveat": (
+                    "Collect additional completed cases before prioritizing process interventions."
+                ),
+            }
+        )
+
+    for item in candidates:
+        n_eff = int(item.get("evidence", {}).get("sample_size_n", 0))
+        if "insufficient_evidence" not in item:
+            item["insufficient_evidence"] = n_eff < cfg.min_samples or n_comp < cfg.min_samples
+        if "evidence_note" not in item:
+            item["evidence_note"] = (
+                f"insufficient evidence: sample n={n_eff} (complete n={n_comp}) below min={cfg.min_samples}"
+                if item["insufficient_evidence"]
+                else f"Evidence supported across n={n_eff} affected cases"
+            )
+
     # Sort deterministically: time/cost savings actions ranked by annual_cost_savings desc,
     # followed by mandatory compliance restorations sorted by recovery count desc.
     candidates.sort(
@@ -821,6 +947,7 @@ def generate_recommendations(
     for idx, item in enumerate(candidates, start=1):
         ranked.append({"rank": idx, **item})
 
+    rec_insuff = n_comp < cfg.min_samples or all(bool(r.get("insufficient_evidence")) for r in ranked)
     return {
         "ranking_rule": (
             "Quantified time/cost savings actions ordered descending by annual_cost_savings, "
@@ -828,5 +955,15 @@ def generate_recommendations(
         ),
         "cost_assumptions": asdict(cost_info),
         "recommendations": ranked,
+        "insufficient_evidence": rec_insuff,
+        "evidence_note": (
+            f"insufficient evidence: complete cohort n={n_comp} below min={cfg.min_samples}"
+            if n_comp < cfg.min_samples
+            else (
+                "insufficient evidence across candidate actions in cohort"
+                if rec_insuff
+                else f"Synthesized across n={n_comp} complete cases"
+            )
+        ),
         "epistemic_type": "computed statistic",
     }

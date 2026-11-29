@@ -20,8 +20,13 @@ export function Unseen() {
         {currentDomain ? (
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <Badge tone="amber">
-              {formatDomainLabel(currentDomain.domain_id)}
+              {formatDomainLabel(currentDomain.domain_id, currentDomain.label)}
             </Badge>
+            {currentDomain.is_unseen && currentDomain.parent_domain ? (
+              <Badge tone="neutral">
+                Parent: {formatDomainLabel(currentDomain.parent_domain)}
+              </Badge>
+            ) : null}
             <Badge tone="neutral">
               Baseline {currentDomain.baseline_version}
             </Badge>

@@ -52,6 +52,8 @@ def get_health_radar(
         snap.analytics,
         snap.frozen_baseline,
         events_df=snap.ingestion.events,
+        baseline_cohort_scores=snap.parent_radar_baseline,
+        min_samples=snap.assumptions.min_transition_samples,
     )
     return HealthRadarResponse(meta=ResponseMeta(**snap.make_meta()), **body)
 
@@ -74,6 +76,7 @@ def get_volume_heatmap(
         snap.traces,
         mode=mode,
         metric=metric,
+        min_samples=snap.assumptions.min_transition_samples,
     )
     return VolumeHeatmapResponse(meta=ResponseMeta(**snap.make_meta()), **body)
 

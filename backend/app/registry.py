@@ -9,10 +9,11 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import tempfile
 from threading import RLock
 import time
-from typing import Any
+from typing import Any, Literal
 
 from engine.analytics import (
     AnalyticsAssumptions,
@@ -48,9 +49,21 @@ from engine.sop_evolution import (
 )
 from engine.views import (
     ViewAssumptions,
+    compute_radar_baseline_scores,
     compute_unseen_batch_view,
     extract_case_attributes_map,
     extract_known_activities,
+)
+from app.unseen_store import (
+    delete_unseen_run_file,
+    deserialize_ingestion_result,
+    enforce_unseen_retention_limit,
+    load_unseen_run_records,
+    normalize_unseen_ids,
+    resolve_default_unseen_dir,
+    resolve_max_unseen_runs,
+    save_unseen_run_json,
+    serialize_ingestion_result,
 )
 from ingest import IngestionResult, SchemaDetectionError, ingest_file
 from profile import DomainProfile, infer_missing_profile_fields, load_domain_profile
@@ -153,6 +166,17 @@ def _compute_analysis_id(
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
 
+def _format_domain_display_name(domain_id: str) -> str:
+    """Derive a clean readable dataset label dynamically from any domain_id."""
+    stripped = re.sub(r"^PS\d+_\d+_", "", domain_id, flags=re.IGNORECASE)
+    return re.sub(r"[_-]+", " ", stripped).strip() or domain_id
+
+
+def _format_unseen_label(parent_domain: str, n_cases: int) -> str:
+    """Build standard catalog label '<Domain> unseen run, <N> cases'."""
+    return f"{_format_domain_display_name(parent_domain)} unseen run, {n_cases} cases"
+
+
 def _baseline_version(baseline: BaselineStats) -> str:
     """Format stable baseline version identifier from schema version and SOP digest."""
     short_digest = (baseline.sop_digest or "none")[:12]
@@ -161,7 +185,7 @@ def _baseline_version(baseline: BaselineStats) -> str:
 
 @dataclass(frozen=True)
 class DomainSnapshot:
-    """Immutable cached analysis bundle for one domain."""
+    """Immutable cached analysis bundle for one public or unseen domain."""
 
     domain_id: str
     source_file: str
@@ -177,6 +201,13 @@ class DomainSnapshot:
     analysis_id: str
     generated_at: str
     baseline_version: str
+    label: str = ""
+    is_unseen: bool = False
+    parent_domain: str | None = None
+    run_id: str | None = None
+    created_at: str | None = None
+    created_seq: int = 0
+    parent_radar_baseline: dict[str, dict[str, Any]] | None = None
 
     def make_meta(self) -> dict[str, Any]:
         """Construct the standard ResponseMeta dict for this domain snapshot."""
@@ -198,6 +229,7 @@ def _evaluate_with_frozen_baseline(
     traces: list[CaseTrace],
     frozen_baseline: BaselineStats,
     assumptions: ViewAssumptions,
+    mode: Literal["fit", "apply"] = "fit",
 ) -> tuple[list[CaseConformance], ProcessAnalytics, str]:
     """Run apply_baseline + analyze_traces without mutating frozen_baseline."""
     conf_cfg = ConformanceAssumptions(
@@ -207,7 +239,10 @@ def _evaluate_with_frozen_baseline(
         min_transition_samples=assumptions.min_transition_samples,
         baseline_median_scope=assumptions.baseline_median_scope,
     )
-    an_cfg = AnalyticsAssumptions(min_variant_share=assumptions.min_variant_share)
+    an_cfg = AnalyticsAssumptions(
+        min_variant_share=assumptions.min_variant_share,
+        min_transition_samples=assumptions.min_transition_samples,
+    )
     conformances = apply_baseline(
         traces,
         frozen_baseline,
@@ -221,7 +256,7 @@ def _evaluate_with_frozen_baseline(
         frozen_baseline,
         profile,
         events_df=ingestion.events,
-        mode="fit",
+        mode=mode,
         analytics_assumptions=an_cfg,
     )
     analysis_id = _compute_analysis_id(
@@ -242,11 +277,20 @@ class DomainRegistry:
         *,
         enable_ml: bool | None = None,
         ml_artifact_dir: Path | None = None,
+        unseen_dir: Path | None = None,
+        max_unseen_runs: int | None = None,
     ) -> None:
         self._data_dir = Path(data_dir) if data_dir is not None else resolve_default_data_dir()
         self._ml_artifact_dir = (
             Path(ml_artifact_dir) if ml_artifact_dir is not None else resolve_default_ml_dir()
         )
+        if unseen_dir is not None:
+            self._unseen_dir = Path(unseen_dir)
+        elif ml_artifact_dir is not None:
+            self._unseen_dir = Path(ml_artifact_dir).parent / "unseen"
+        else:
+            self._unseen_dir = resolve_default_unseen_dir()
+        self._max_unseen_runs = resolve_max_unseen_runs(max_unseen_runs)
         self._enable_ml = _default_ml_flag() if enable_ml is None else bool(enable_ml)
         self._lock = RLock()
         self._snapshots: dict[str, DomainSnapshot] = {}
@@ -255,6 +299,7 @@ class DomainRegistry:
         self._ml_artifacts: dict[str, SequenceAutoencoderArtifact] = {}
         self._ml_loaded_scores: dict[str, list[dict[str, Any]]] = {}
         self._ml_unseen_scores: dict[str, list[dict[str, Any]]] = {}
+        self._next_unseen_seq: int = 1
 
     @property
     def ml_enabled(self) -> bool:
@@ -297,6 +342,12 @@ class DomainRegistry:
                 frozen_baseline=frozen_bl,
                 assumptions=default_assumptions,
             )
+            parent_radar = compute_radar_baseline_scores(
+                traces,
+                conformances,
+                frozen_bl,
+                events_df=ing.events,
+            )
             loaded[domain_id] = DomainSnapshot(
                 domain_id=domain_id,
                 source_file=wb_path.name,
@@ -312,6 +363,12 @@ class DomainRegistry:
                 analysis_id=analysis_id,
                 generated_at=startup_ts,
                 baseline_version=_baseline_version(frozen_bl),
+                label=_format_domain_display_name(domain_id),
+                is_unseen=False,
+                parent_domain=None,
+                run_id=None,
+                created_at=startup_ts,
+                parent_radar_baseline=parent_radar,
             )
 
         with self._lock:
@@ -401,6 +458,61 @@ class DomainRegistry:
                         logger.info("Loaded cached ML autoencoder domain=%s", k)
                     self._ml_artifacts[k] = loaded_art
                     self._ml_loaded_scores[k] = ml_sc
+
+            # Rehydrate persisted unseen runs in strict frozen apply mode across restarts.
+            enforce_unseen_retention_limit(self._unseen_dir, self._max_unseen_runs)
+            max_seq = 0
+            for rec in load_unseen_run_records(self._unseen_dir):
+                rec_seq = int(rec.get("created_seq", 0) or 0)
+                if rec_seq > max_seq:
+                    max_seq = rec_seq
+                p_dom = str(rec.get("parent_domain", ""))
+                parent_snap = self._snapshots.get(p_dom)
+                if parent_snap is None:
+                    logger.warning(
+                        "Skipping persisted unseen run %s: parent_domain '%s' not loaded",
+                        rec.get("domain_id"),
+                        p_dom,
+                    )
+                    continue
+                try:
+                    ing_re = deserialize_ingestion_result(rec, profile=parent_snap.profile)
+                    raw_assump = rec.get("assumptions")
+                    assump_obj = (
+                        ViewAssumptions(**raw_assump)
+                        if isinstance(raw_assump, dict)
+                        else parent_snap.assumptions
+                    )
+                    unseen_snap = self._build_unseen_snapshot(
+                        parent_snap=parent_snap,
+                        ingestion=ing_re,
+                        source_file=str(rec.get("source_file", ing_re.quality.source_file)),
+                        run_id=str(rec.get("run_id") or normalize_unseen_ids(str(rec["domain_id"]))[0]),
+                        created_at=str(rec.get("created_at") or startup_ts),
+                        created_seq=rec_seq,
+                        assumptions=assump_obj,
+                    )
+                    self._snapshots[unseen_snap.domain_id] = unseen_snap
+                    self._latest_unseen[parent_snap.domain_id] = {
+                        "domain_id": unseen_snap.domain_id,
+                        "traces": unseen_snap.traces,
+                        "cases": unseen_snap.ingestion.cases,
+                        "conformances": unseen_snap.conformances,
+                        "filename": unseen_snap.source_file,
+                    }
+                    if self._enable_ml and parent_snap.domain_id in self._ml_artifacts:
+                        ml_scores = score_traces_with_frozen_ae(
+                            self._ml_artifacts[parent_snap.domain_id], unseen_snap.traces
+                        )
+                        self._ml_loaded_scores[unseen_snap.domain_id] = ml_scores
+                        self._ml_unseen_scores[parent_snap.domain_id] = ml_scores
+                except Exception as exc:
+                    logger.warning(
+                        "Failed restoring persisted unseen run %s (%s)",
+                        rec.get("domain_id"),
+                        type(exc).__name__,
+                    )
+            self._next_unseen_seq = max_seq + 1
 
     def domain_ids(self) -> list[str]:
         """Return sorted list of loaded domain identifiers."""
@@ -575,6 +687,7 @@ class DomainRegistry:
                 traces=snap.traces,
                 frozen_baseline=snap.frozen_baseline,
                 assumptions=new_assumptions,
+                mode="apply" if snap.is_unseen else "fit",
             )
             updated = DomainSnapshot(
                 domain_id=snap.domain_id,
@@ -591,9 +704,87 @@ class DomainRegistry:
                 analysis_id=analysis_id,
                 generated_at=_utc_now_iso(),
                 baseline_version=snap.baseline_version,
+                label=snap.label,
+                is_unseen=snap.is_unseen,
+                parent_domain=snap.parent_domain,
+                run_id=snap.run_id,
+                created_at=snap.created_at,
+                created_seq=snap.created_seq,
+                parent_radar_baseline=snap.parent_radar_baseline,
             )
             self._snapshots[snap.domain_id] = updated
+            if updated.is_unseen:
+                self._persist_unseen_snapshot(updated)
             return updated
+
+    def _parent_domain_id(self, snap: DomainSnapshot) -> str:
+        """Resolve public parent domain_id for SOP overlays and frozen ML artifacts."""
+        return snap.parent_domain if (snap.is_unseen and snap.parent_domain) else snap.domain_id
+
+    def _build_unseen_snapshot(
+        self,
+        *,
+        parent_snap: DomainSnapshot,
+        ingestion: IngestionResult,
+        source_file: str,
+        run_id: str,
+        created_at: str,
+        created_seq: int = 0,
+        assumptions: ViewAssumptions,
+    ) -> DomainSnapshot:
+        """Reconstruct and evaluate an unseen batch strictly in APPLY mode with parent frozen baseline."""
+        unseen_domain_id = f"unseen-{run_id}"
+        traces = reconstruct_log(ingestion.events, parent_snap.profile, cases=ingestion.cases)
+        conformances, analytics, analysis_id = _evaluate_with_frozen_baseline(
+            domain_id=unseen_domain_id,
+            profile=parent_snap.profile,
+            ingestion=ingestion,
+            traces=traces,
+            frozen_baseline=parent_snap.frozen_baseline,
+            assumptions=assumptions,
+            mode="apply",
+        )
+        return DomainSnapshot(
+            domain_id=unseen_domain_id,
+            source_file=source_file,
+            profile=parent_snap.profile,
+            ingestion=ingestion,
+            traces=traces,
+            case_attrs_map=extract_case_attributes_map(ingestion.cases, traces),
+            known_activities=extract_known_activities(parent_snap.profile, traces),
+            frozen_baseline=parent_snap.frozen_baseline,
+            assumptions=assumptions,
+            conformances=conformances,
+            analytics=analytics,
+            analysis_id=analysis_id,
+            generated_at=created_at,
+            baseline_version=parent_snap.baseline_version,
+            label=_format_unseen_label(parent_snap.domain_id, len(traces)),
+            is_unseen=True,
+            parent_domain=parent_snap.domain_id,
+            run_id=run_id,
+            created_at=created_at,
+            created_seq=created_seq,
+            parent_radar_baseline=parent_snap.parent_radar_baseline,
+        )
+
+    def _persist_unseen_snapshot(self, unseen_snap: DomainSnapshot) -> None:
+        """Persist an unseen snapshot cleanly as JSON to disk."""
+        payload = {
+            "run_id": unseen_snap.run_id,
+            "domain_id": unseen_snap.domain_id,
+            "parent_domain": unseen_snap.parent_domain,
+            "label": unseen_snap.label,
+            "created_at": unseen_snap.created_at,
+            "created_seq": unseen_snap.created_seq,
+            "source_file": unseen_snap.source_file,
+            "n_cases": len(unseen_snap.traces),
+            "baseline_version": unseen_snap.baseline_version,
+            "is_unseen": True,
+            "assumptions": unseen_snap.assumptions.to_dict(),
+            **serialize_ingestion_result(unseen_snap.ingestion),
+        }
+        save_unseen_run_json(self._unseen_dir, payload)
 
     def run_unseen_batch(
         self,
@@ -605,8 +796,9 @@ class DomainRegistry:
         column_mapping: dict[str, str] | None = None,
         source_timezone: str | None = None,
     ) -> dict[str, Any]:
-        """Evaluate an unseen uploaded .xlsx/.csv batch cleanly against the domain's frozen baseline."""
-        snap = self.get_snapshot(domain)
+        """Evaluate, register, and persist an unseen .xlsx/.csv batch against the frozen parent baseline."""
+        requested_snap = self.get_snapshot(domain)
+        snap = self.get_snapshot(self._parent_domain_id(requested_snap))
         raw_name = Path(filename or "upload.csv").name
         suffix = Path(raw_name).suffix.casefold()
         if suffix not in {".xlsx", ".csv"}:
@@ -658,25 +850,34 @@ class DomainRegistry:
                 quality_summary=ing.quality.to_dict(),
             )
 
-        traces = reconstruct_log(ing.events, snap.profile, cases=ing.cases)
-        conf_cfg = ConformanceAssumptions(
-            approval_activities=list(snap.assumptions.approval_activities),
-            allow_missing_approval_activities=snap.assumptions.allow_missing_approval_activities,
-            wait_delay_percentile=snap.assumptions.wait_delay_percentile,
-            min_transition_samples=snap.assumptions.min_transition_samples,
-            baseline_median_scope=snap.assumptions.baseline_median_scope,
+        file_digest = hashlib.sha256(file_bytes).hexdigest()[:12]
+        run_sig = json.dumps(
+            {
+                "parent_domain": snap.domain_id,
+                "baseline_analysis_id": snap.analysis_id,
+                "file_digest": file_digest,
+                "sheet_name": sheet_name or "",
+                "source_timezone": source_timezone or "",
+                "column_mapping": column_mapping or {},
+            },
+            sort_keys=True,
+            ensure_ascii=False,
         )
-        conformances = apply_baseline(
-            traces,
-            snap.frozen_baseline,
-            snap.profile,
-            cases=ing.cases,
-            assumptions=conf_cfg,
+        run_id = hashlib.sha256(run_sig.encode("utf-8")).hexdigest()[:12]
+        created_at = _utc_now_iso()
+
+        unseen_snap = self._build_unseen_snapshot(
+            parent_snap=snap,
+            ingestion=ing,
+            source_file=raw_name,
+            run_id=run_id,
+            created_at=created_at,
+            assumptions=snap.assumptions,
         )
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         view_payload = compute_unseen_batch_view(
-            traces,
-            conformances,
+            unseen_snap.traces,
+            unseen_snap.conformances,
             ing.quality.to_dict(),
             snap.frozen_baseline,
             snap.assumptions,
@@ -684,13 +885,12 @@ class DomainRegistry:
         )
 
         # Deterministic digest capturing domain, frozen baseline, assumptions, and uploaded file hash.
-        file_digest = hashlib.sha256(file_bytes).hexdigest()[:12]
         batch_sig = json.dumps(
             {
                 "domain_id": snap.domain_id,
                 "baseline_analysis_id": snap.analysis_id,
                 "file_digest": file_digest,
-                "n_cases": len(traces),
+                "n_cases": len(unseen_snap.traces),
             },
             sort_keys=True,
             ensure_ascii=False,
@@ -698,23 +898,99 @@ class DomainRegistry:
         batch_analysis_id = hashlib.sha256(batch_sig.encode("utf-8")).hexdigest()[:16]
         meta = snap.make_meta()
         meta["analysis_id"] = batch_analysis_id
-        meta["generated_at"] = _utc_now_iso()
-        meta["n_cases"] = len(traces)
+        meta["generated_at"] = created_at
+        meta["n_cases"] = len(unseen_snap.traces)
 
         with self._lock:
+            seq_num = self._next_unseen_seq
+            self._next_unseen_seq += 1
+            unseen_snap = DomainSnapshot(
+                domain_id=unseen_snap.domain_id,
+                source_file=unseen_snap.source_file,
+                profile=unseen_snap.profile,
+                ingestion=unseen_snap.ingestion,
+                traces=unseen_snap.traces,
+                case_attrs_map=unseen_snap.case_attrs_map,
+                known_activities=unseen_snap.known_activities,
+                frozen_baseline=unseen_snap.frozen_baseline,
+                assumptions=unseen_snap.assumptions,
+                conformances=unseen_snap.conformances,
+                analytics=unseen_snap.analytics,
+                analysis_id=unseen_snap.analysis_id,
+                generated_at=unseen_snap.generated_at,
+                baseline_version=unseen_snap.baseline_version,
+                label=unseen_snap.label,
+                is_unseen=True,
+                parent_domain=unseen_snap.parent_domain,
+                run_id=unseen_snap.run_id,
+                created_at=unseen_snap.created_at,
+                created_seq=seq_num,
+                parent_radar_baseline=unseen_snap.parent_radar_baseline,
+            )
+            self._snapshots[unseen_snap.domain_id] = unseen_snap
             self._latest_unseen[snap.domain_id] = {
-                "traces": traces,
-                "cases": ing.cases,
-                "conformances": conformances,
+                "domain_id": unseen_snap.domain_id,
+                "traces": unseen_snap.traces,
+                "cases": unseen_snap.ingestion.cases,
+                "conformances": unseen_snap.conformances,
                 "filename": raw_name,
             }
             if self._enable_ml and snap.domain_id in self._ml_artifacts:
                 # Apply frozen ML model strictly in eval mode without ever refitting on unseen traces.
-                self._ml_unseen_scores[snap.domain_id] = score_traces_with_frozen_ae(
-                    self._ml_artifacts[snap.domain_id], traces
+                ml_scores = score_traces_with_frozen_ae(
+                    self._ml_artifacts[snap.domain_id], unseen_snap.traces
                 )
+                self._ml_loaded_scores[unseen_snap.domain_id] = ml_scores
+                self._ml_unseen_scores[snap.domain_id] = ml_scores
 
-        return {"meta": meta, **view_payload}
+            self._persist_unseen_snapshot(unseen_snap)
+            evicted = enforce_unseen_retention_limit(self._unseen_dir, self._max_unseen_runs)
+            for ev_did in evicted:
+                ev_snap = self._snapshots.pop(ev_did, None)
+                self._ml_loaded_scores.pop(ev_did, None)
+                if ev_snap is not None and ev_snap.parent_domain:
+                    latest = self._latest_unseen.get(ev_snap.parent_domain)
+                    if latest is not None and latest.get("domain_id") == ev_did:
+                        self._latest_unseen.pop(ev_snap.parent_domain, None)
+                        self._ml_unseen_scores.pop(ev_snap.parent_domain, None)
+
+        return {
+            "meta": meta,
+            "run_id": run_id,
+            "domain_id": unseen_snap.domain_id,
+            "label": unseen_snap.label,
+            "parent_domain": snap.domain_id,
+            "created_at": created_at,
+            "n_cases": len(unseen_snap.traces),
+            "baseline_version": snap.baseline_version,
+            "is_unseen": True,
+            **view_payload,
+        }
+
+    def delete_unseen_run(self, run_id: str) -> dict[str, Any]:
+        """Remove a persisted unseen run from memory and disk."""
+        norm_run_id, unseen_did = normalize_unseen_ids(run_id)
+        with self._lock:
+            snap = self._snapshots.get(unseen_did)
+            if snap is None or not snap.is_unseen:
+                raise DomainNotFoundError(unseen_did, sorted(self._snapshots.keys()))
+
+            self._snapshots.pop(unseen_did, None)
+            self._ml_loaded_scores.pop(unseen_did, None)
+            if snap.parent_domain:
+                latest = self._latest_unseen.get(snap.parent_domain)
+                if latest is not None and latest.get("domain_id") == unseen_did:
+                    self._latest_unseen.pop(snap.parent_domain, None)
+                    self._ml_unseen_scores.pop(snap.parent_domain, None)
+
+            delete_unseen_run_file(self._unseen_dir, unseen_did)
+            remaining = sum(1 for s in self._snapshots.values() if s.is_unseen)
+            return {
+                "deleted": True,
+                "run_id": norm_run_id,
+                "domain_id": unseen_did,
+                "remaining_unseen_runs": remaining,
+            }
 
     def _evaluate_unseen_for_profile(
         self,
@@ -782,38 +1058,86 @@ class DomainRegistry:
         version_label: str,
     ) -> tuple[DomainSnapshot, list[CaseConformance] | None]:
         snap = self.get_snapshot(domain_id)
-        sop_st = self._sop_state[domain_id]
+        base_id = self._parent_domain_id(snap)
+        parent_snap = self.get_snapshot(base_id)
+        sop_st = self._sop_state[base_id]
         new_profile = apply_sop_adoption_overlay(
             sop_st["base_profile"],
             adopted_routes,
             version_label=version_label,
         )
         conformances, analytics, analysis_id = _evaluate_with_frozen_baseline(
-            domain_id=snap.domain_id,
+            domain_id=parent_snap.domain_id,
             profile=new_profile,
-            ingestion=snap.ingestion,
-            traces=snap.traces,
-            frozen_baseline=snap.frozen_baseline,
-            assumptions=snap.assumptions,
+            ingestion=parent_snap.ingestion,
+            traces=parent_snap.traces,
+            frozen_baseline=parent_snap.frozen_baseline,
+            assumptions=parent_snap.assumptions,
+            mode="fit",
         )
         new_snap = DomainSnapshot(
-            domain_id=snap.domain_id,
-            source_file=snap.source_file,
+            domain_id=parent_snap.domain_id,
+            source_file=parent_snap.source_file,
             profile=new_profile,
-            ingestion=snap.ingestion,
-            traces=snap.traces,
-            case_attrs_map=snap.case_attrs_map,
-            known_activities=extract_known_activities(new_profile, snap.traces),
-            frozen_baseline=snap.frozen_baseline,
-            assumptions=snap.assumptions,
+            ingestion=parent_snap.ingestion,
+            traces=parent_snap.traces,
+            case_attrs_map=parent_snap.case_attrs_map,
+            known_activities=extract_known_activities(new_profile, parent_snap.traces),
+            frozen_baseline=parent_snap.frozen_baseline,
+            assumptions=parent_snap.assumptions,
             conformances=conformances,
             analytics=analytics,
             analysis_id=analysis_id,
             generated_at=_utc_now_iso(),
-            baseline_version=snap.baseline_version,
+            baseline_version=parent_snap.baseline_version,
+            label=parent_snap.label,
+            is_unseen=False,
+            parent_domain=None,
+            run_id=None,
+            created_at=parent_snap.created_at,
+            parent_radar_baseline=compute_radar_baseline_scores(
+                parent_snap.traces,
+                conformances,
+                parent_snap.frozen_baseline,
+                events_df=parent_snap.ingestion.events,
+            ),
         )
-        self._snapshots[domain_id] = new_snap
-        unseen_confs = self._evaluate_unseen_for_profile(domain_id, new_profile, new_snap)
+        self._snapshots[base_id] = new_snap
+        for uid, u_snap in list(self._snapshots.items()):
+            if u_snap.is_unseen and u_snap.parent_domain == base_id:
+                u_confs, u_analytics, u_aid = _evaluate_with_frozen_baseline(
+                    domain_id=uid,
+                    profile=new_profile,
+                    ingestion=u_snap.ingestion,
+                    traces=u_snap.traces,
+                    frozen_baseline=new_snap.frozen_baseline,
+                    assumptions=u_snap.assumptions,
+                    mode="apply",
+                )
+                self._snapshots[uid] = DomainSnapshot(
+                    domain_id=uid,
+                    source_file=u_snap.source_file,
+                    profile=new_profile,
+                    ingestion=u_snap.ingestion,
+                    traces=u_snap.traces,
+                    case_attrs_map=u_snap.case_attrs_map,
+                    known_activities=extract_known_activities(new_profile, u_snap.traces),
+                    frozen_baseline=new_snap.frozen_baseline,
+                    assumptions=u_snap.assumptions,
+                    conformances=u_confs,
+                    analytics=u_analytics,
+                    analysis_id=u_aid,
+                    generated_at=u_snap.generated_at,
+                    baseline_version=u_snap.baseline_version,
+                    label=u_snap.label,
+                    is_unseen=True,
+                    parent_domain=base_id,
+                    run_id=u_snap.run_id,
+                    created_at=u_snap.created_at,
+                    created_seq=u_snap.created_seq,
+                    parent_radar_baseline=new_snap.parent_radar_baseline,
+                )
+        unseen_confs = self._evaluate_unseen_for_profile(base_id, new_profile, new_snap)
         return new_snap, unseen_confs
 
     def get_sop_candidates(
@@ -824,8 +1148,16 @@ class DomainRegistry:
     ) -> dict[str, Any]:
         """Detect unauthorized-but-compliant faster variants for a domain."""
         with self._lock:
-            snap, traces_pool, confs_pool, _ = self._combined_pool(domain or "", scope)
-            sop_st = self._sop_state[snap.domain_id]
+            req_snap = self.get_snapshot(domain)
+            base_id = self._parent_domain_id(req_snap)
+            eff_scope = "unseen" if req_snap.is_unseen else scope
+            if req_snap.is_unseen:
+                snap = req_snap
+                traces_pool = list(req_snap.traces)
+                confs_pool = list(req_snap.conformances)
+            else:
+                snap, traces_pool, confs_pool, _ = self._combined_pool(base_id, eff_scope)
+            sop_st = self._sop_state[base_id]
             result = detect_desire_path_candidates(
                 traces_pool,
                 confs_pool,
@@ -837,7 +1169,7 @@ class DomainRegistry:
             )
             return {
                 "meta": snap.make_meta(),
-                "scope": scope,
+                "scope": eff_scope,
                 "active_sop_version": sop_st["active_version"],
                 **result,
             }
@@ -852,8 +1184,10 @@ class DomainRegistry:
     ) -> dict[str, Any]:
         """Promote an eligible desire-path candidate into a new SOP v(n+1) overlay."""
         with self._lock:
-            snap, traces_pool, confs_pool, prev_unseen = self._combined_pool(domain or "", "combined")
-            sop_st = self._sop_state[snap.domain_id]
+            req_snap = self.get_snapshot(domain)
+            base_id = self._parent_domain_id(req_snap)
+            snap, traces_pool, confs_pool, prev_unseen = self._combined_pool(base_id, "combined")
+            sop_st = self._sop_state[base_id]
             prev_ver = sop_st["active_version"]
 
             cands_res = detect_desire_path_candidates(
@@ -980,8 +1314,10 @@ class DomainRegistry:
     ) -> dict[str, Any]:
         """Record a rejection guardrail so the candidate path remains flagged DEVIATING."""
         with self._lock:
-            snap, traces_pool, confs_pool, cur_unseen = self._combined_pool(domain or "", "combined")
-            sop_st = self._sop_state[snap.domain_id]
+            req_snap = self.get_snapshot(domain)
+            base_id = self._parent_domain_id(req_snap)
+            snap, traces_pool, confs_pool, cur_unseen = self._combined_pool(base_id, "combined")
+            sop_st = self._sop_state[base_id]
             cands_res = detect_desire_path_candidates(
                 traces_pool,
                 confs_pool,
@@ -1082,8 +1418,10 @@ class DomainRegistry:
     ) -> dict[str, Any]:
         """Revert active SOP overlay back to a previous or specified version cleanly."""
         with self._lock:
-            snap = self.get_snapshot(domain)
-            sop_st = self._sop_state[snap.domain_id]
+            req_snap = self.get_snapshot(domain)
+            base_id = self._parent_domain_id(req_snap)
+            snap = self.get_snapshot(base_id)
+            sop_st = self._sop_state[base_id]
             prev_ver = sop_st["active_version"]
             if prev_ver == "v1" and (target_version is None or target_version == "v1"):
                 raise InvalidAssumptionsError(
@@ -1180,7 +1518,7 @@ class DomainRegistry:
         """Return version history, active version, overlays, and guardrails for a domain."""
         with self._lock:
             snap = self.get_snapshot(domain)
-            sop_st = self._sop_state[snap.domain_id]
+            sop_st = self._sop_state[self._parent_domain_id(snap)]
             return {
                 "meta": snap.make_meta(),
                 "active_sop_version": sop_st["active_version"],
@@ -1197,8 +1535,10 @@ class DomainRegistry:
     ) -> dict[str, Any]:
         """Return structural JSON diff and Markdown summary between two SOP versions."""
         with self._lock:
-            snap = self.get_snapshot(domain)
-            sop_st = self._sop_state[snap.domain_id]
+            req_snap = self.get_snapshot(domain)
+            base_id = self._parent_domain_id(req_snap)
+            snap = self.get_snapshot(base_id)
+            sop_st = self._sop_state[base_id]
             target_to = to_version or sop_st["active_version"]
             from_rec = next((v for v in sop_st["versions"] if v["version"] == from_version), None)
             to_rec = next((v for v in sop_st["versions"] if v["version"] == target_to), None)
@@ -1308,13 +1648,17 @@ class DomainRegistry:
         """Return secondary ML scores and rule agreement summary for loaded or latest unseen batch."""
         with self._lock:
             snap = self.get_snapshot(domain)
-            art = self._ml_artifacts.get(snap.domain_id)
+            base_id = self._parent_domain_id(snap)
+            art = self._ml_artifacts.get(base_id)
             if art is None:
                 raise InvalidAssumptionsError(
                     f"No ML autoencoder artifact available for domain '{snap.domain_id}'.",
                     valid_activities=snap.known_activities,
                 )
-            if scope == "unseen":
+            if snap.is_unseen:
+                confs = list(snap.conformances)
+                scores = list(self._ml_loaded_scores.get(snap.domain_id, []))
+            elif scope == "unseen":
                 unseen = self._latest_unseen.get(snap.domain_id)
                 if unseen is None:
                     confs: list[CaseConformance] = []
@@ -1362,7 +1706,7 @@ class DomainRegistry:
         """Return stored honest out-of-fold validation & failure-case report for this domain."""
         with self._lock:
             snap = self.get_snapshot(domain)
-            art = self._ml_artifacts.get(snap.domain_id)
+            art = self._ml_artifacts.get(self._parent_domain_id(snap))
             if art is None:
                 raise InvalidAssumptionsError(
                     f"No ML autoencoder artifact available for domain '{snap.domain_id}'.",
@@ -1385,14 +1729,26 @@ def extract_optimization_assumptions(snap: DomainSnapshot) -> OptimizationAssump
         cost_rate_per_hour=a.cost_rate_per_hour if a.cost_rate_per_hour is not None else a.hourly_cost_rate,
         cases_per_year=a.cases_per_year,
         automation_speedup_pct=a.automation_speedup_pct,
+        min_samples=a.min_transition_samples,
     )
 
 
 def format_domain_catalog_item(snap: DomainSnapshot) -> dict[str, Any]:
     """Serialize lightweight domain catalog metadata for GET /api/domains."""
     prof = snap.profile
+    label = snap.label or (
+        _format_unseen_label(snap.parent_domain or snap.domain_id, snap.analytics.n_total_cases)
+        if snap.is_unseen
+        else _format_domain_display_name(snap.domain_id)
+    )
     return {
         "domain_id": snap.domain_id,
+        "label": label,
+        "is_unseen": snap.is_unseen,
+        "parent_domain": snap.parent_domain,
+        "run_id": snap.run_id,
+        "created_at": snap.created_at,
+        "n_cases": snap.analytics.n_total_cases,
         "source_file": snap.source_file,
         "analysis_id": snap.analysis_id,
         "baseline_version": snap.baseline_version,

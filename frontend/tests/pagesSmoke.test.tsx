@@ -258,4 +258,119 @@ describe('Frontend smoke tests across all 8 pages and 4 real PS-03 domains', () 
     expect(container.textContent).not.toContain('at Boom')
     spy.mockRestore()
   })
+
+  it('renders unseen dataset pill across analytics pages and supports DELETE', async () => {
+    const baseDom = SNAPSHOTS.domains.domains[0]
+    const baseData = SNAPSHOTS.by_domain[baseDom.domain_id]
+    const unseenRunId = 'abc123def456'
+    const unseenDomainId = `unseen-${unseenRunId}`
+    const unseenLabel = 'Sample unseen run, 2 cases'
+    const baseKpis = baseData['/api/kpis'] as Record<string, unknown>
+    let deletedCalled = false
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const rawUrl = typeof input === 'string' ? input : input.toString()
+        const parsed = new URL(rawUrl, 'http://127.0.0.1:5173')
+        const pathname = parsed.pathname
+        const method = (init?.method ?? 'GET').toUpperCase()
+
+        if (pathname === `/api/unseen/${unseenRunId}` && method === 'DELETE') {
+          deletedCalled = true
+          return jsonResponse({
+            deleted: true,
+            run_id: unseenRunId,
+            domain_id: unseenDomainId,
+            remaining_unseen_runs: 0,
+          })
+        }
+
+        if (pathname === '/api/domains') {
+          const doms = deletedCalled
+            ? SNAPSHOTS.domains.domains
+            : [
+                ...SNAPSHOTS.domains.domains,
+                {
+                  ...baseDom,
+                  domain_id: unseenDomainId,
+                  label: unseenLabel,
+                  is_unseen: true,
+                  parent_domain: baseDom.domain_id,
+                  run_id: unseenRunId,
+                  n_cases: 2,
+                },
+              ]
+          return jsonResponse({ ...SNAPSHOTS.domains, domains: doms })
+        }
+        if (pathname === '/api/ml/status') {
+          return jsonResponse(SNAPSHOTS.ml_status)
+        }
+        if (pathname === '/api/kpis') {
+          const dom = parsed.searchParams.get('domain') || baseDom.domain_id
+          if (dom === unseenDomainId) {
+            return jsonResponse({
+              ...baseKpis,
+              meta: { ...(baseKpis.meta as Record<string, unknown>), domain: unseenDomainId, n_cases: 2 },
+              case_counts: { n_total_cases: 2, n_complete_cases: 2, n_incomplete_cases: 0, completion_rate: 1, epistemic_type: 'observed fact' },
+              evidence_summary: {
+                mode: 'apply',
+                n_total_cases: 2,
+                n_complete_cases: 2,
+                min_sample_threshold: 3,
+                insufficient_evidence: true,
+                evidence_note: 'insufficient evidence: complete cohort n=2 below min=3',
+              },
+            })
+          }
+          return jsonResponse(baseKpis)
+        }
+        if (pathname === '/api/volume-heatmap') {
+          const metric = parsed.searchParams.get('metric') || 'avg_wait'
+          return jsonResponse(baseData[`/api/volume-heatmap:${metric}`] ?? baseData['/api/volume-heatmap:avg_wait'])
+        }
+        if (pathname === '/api/process-graph') {
+          const layer = parsed.searchParams.get('layer') || 'diff'
+          return jsonResponse(baseData[`/api/process-graph:${layer}`] ?? baseData['/api/process-graph:diff'])
+        }
+        if (pathname.startsWith('/api/cases/')) {
+          const matchKey = Object.keys(baseData).find((k) => k.startsWith('/api/cases/'))
+          return jsonResponse(matchKey ? baseData[matchKey] : {})
+        }
+        const exact = baseData[pathname]
+        return exact !== undefined
+          ? jsonResponse(exact)
+          : jsonResponse({ error: 'not_found' }, 404)
+      }),
+    )
+
+    window.history.pushState({}, '', '/overview')
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 0 } },
+    })
+
+    render(
+      <QueryClientProvider client={qc}>
+        <DomainProvider>
+          <CopilotProvider>
+            <App />
+          </CopilotProvider>
+        </DomainProvider>
+      </QueryClientProvider>,
+    )
+
+    const unseenPill = await screen.findByTestId(`domain-pill-${unseenDomainId}`)
+    expect(unseenPill).toHaveTextContent(unseenLabel)
+    fireEvent.click(unseenPill)
+
+    const banner = await screen.findByTestId('overview-insufficient-evidence-banner')
+    expect(banner).toHaveTextContent('Insufficient evidence')
+    expect(screen.getByText('Apply Mode · Frozen Baseline')).toBeInTheDocument()
+
+    const delBtn = screen.getByTestId(`delete-unseen-${unseenDomainId}`)
+    fireEvent.click(delBtn)
+    await waitFor(() => {
+      expect(deletedCalled).toBe(true)
+    })
+  })
 })

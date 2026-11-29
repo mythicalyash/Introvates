@@ -55,7 +55,12 @@ def capture_full_pipeline_snapshot(
     os.environ["INNOVEDAM_DETERMINISTIC_TIMESTAMP"] = fixed_ts
     try:
         snapshot: dict[str, Any] = {}
-        app_instance = create_app(data_dir=data_dir, enable_ml=True, ml_artifact_dir=ml_dir)
+        app_instance = create_app(
+            data_dir=data_dir,
+            enable_ml=True,
+            ml_artifact_dir=ml_dir,
+            unseen_dir=ml_dir.parent / f"{ml_dir.name}_unseen",
+        )
         with TestClient(app_instance) as client:
             domains_resp = client.get("/api/domains")
             assert domains_resp.status_code == 200, domains_resp.text
