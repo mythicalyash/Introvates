@@ -1,203 +1,304 @@
-# Innovedam 2.0 — Process Intelligence & Conformance Benchmarking Workbench
+<!--
+BEFORE SUBMITTING: search this file for "[" and replace every [bracketed] item
+with a real value from your running app / repo. Delete any section or bullet for
+a feature you did not actually ship (e.g. Copilot, ML second opinion).
+Then delete this comment.
+-->
 
-**Domain-agnostic, evidence-first process analytics, conformance checking, replay simulation, SOP evolution, and grounded Q&A across heterogeneous operational event logs.**
+# [Product Name]: See How Work Actually Happens
 
-Designed and built against strict zero-hardcoding and reproducibility contracts ([`AGENTS.md`](./AGENTS.md)) — running identically across **`PS03_1_Client_Delivery`**, **`PS03_2_Procure_to_Pay`**, **`PS03_3_IT_Incident`**, **`PS03_4_Employee_Onboarding`**, and unseen batch uploads without domain-specific code branches or embedded literals.
+**INNOVEDAM 2026 · The Intelligent Enterprise · PS-03 "The Unwritten Process"**
+Team: [Team Name] · Primary domain: [Client Delivery / Procure-to-Pay / IT Incident / Employee Onboarding]
 
----
-
-## 1. Problem Statement
-
-Enterprise process teams frequently possess multi-sheet operational logs whose event schemas, timezones, SLA targets, cost rates, and compliance controls differ completely across departments. Naive process-mining scripts either hardcode column/activity names for one workflow or conflate statistical correlation, user assumptions, and primary facts — rendering unseen evaluation batches unreliable and opaque.
-
-**Innovedam 2.0** solves this by:
-1. **Learning rules & schema mappings strictly from each workbook's own metadata** (`Readme`, `SOP`, `Rules`, `Policies`, or explicit UI confirmation on ambiguous headers).
-2. **Separating fit from apply (`strict fit/apply split`)**: public baselines (`BaselineStats` transition `p90`/`p75` distributions, medians, frozen ML autoencoders) are fitted once on the public cohort and applied frozen to small unseen batches without recomputing percentiles or z-scores.
-3. **Tagging every metric and finding cleanly** with its epistemic source (`observed fact`, `computed statistic`, `assumption`) and backing `event_ids`.
-4. **Maintaining pure engine separation**: core analytics run in zero-I/O pure `pandas`, while `PM4Py` (DFG/TBR/alignment cross-check) and the `PyTorch` sequence autoencoder (feature-flagged secondary signal) never alter primary benchmark metrics.
+[Product Name] reconstructs how work really flows from raw event logs, compares it against the documented SOP and its authorized alternatives, finds hidden rework, queues and skipped controls, separates risky deviations from genuine improvements, and quantifies what fixing them is worth. Every finding links to the exact events that prove it.
 
 ---
 
-## 2. System Architecture
+## Table of contents
+
+1. [The problem](#1-the-problem)
+2. [What it does](#2-what-it-does)
+3. [Design principles](#3-design-principles)
+4. [Architecture](#4-architecture)
+5. [Data model](#5-data-model)
+6. [How each PS-03 requirement is met](#6-how-each-ps-03-requirement-is-met)
+7. [Setup and run](#7-setup-and-run)
+8. [Running the unseen-data test](#8-running-the-unseen-data-test)
+9. [API reference](#9-api-reference)
+10. [Evaluation evidence](#10-evaluation-evidence)
+11. [Assumptions](#11-assumptions)
+12. [Limitations](#12-limitations)
+13. [Contribution and disclosure](#13-contribution-and-disclosure)
+14. [Repository layout](#14-repository-layout)
+
+---
+
+## 1. The problem
+
+Documented procedures and real execution diverge. Manual approvals, repeated steps, bottlenecks, undocumented alternatives and missing controls persist without showing up in conventional reporting. Some departures are useful improvements; others are compliance risks.
+
+In the client-delivery scenario, the SOP says `[Intake → Build → QA → Release]`. The event log shows repeat approvals, rework, skipped quality checks, an approved faster route, and cases still in progress. Management needs to know which deviations deserve investigation and which practices could improve throughput.
+
+Industry context: process mining is established practice at large enterprises, and a 2025 peer-reviewed study (Saito & Iimura, NTT, *Journal of Information Processing*) found a large share of observed process patterns in one real system were undocumented. This project builds the same capability as an open, local, evidence-first tool.
+
+## 2. What it does
+
+- **Reconstructs workflows** from shuffled event logs: exact ordered path, elapsed minutes, waiting and processing time, longest wait per case.
+- **Checks conformance** against the standard SOP *and* authorized alternatives. A case can carry multiple findings (e.g. rework + skipped control).
+- **Finds bottlenecks** ranked by total delay (frequency × wait), with median and p90 as supporting statistics.
+- **Explains every finding** with the supporting event IDs, the expected vs observed step, and a one-line deterministic reason.
+- **Classifies deviations**: harmful (skipped control / unauthorized path) vs beneficial (authorized alternative that is faster) vs *candidate* (unauthorized but compliant and faster, needs a human decision).
+- **Quantifies improvements** by replaying real cases with a changed step, reporting before/after statistics with a confidence interval.
+- **Evolves the SOP with a human in the loop**: adopt, reject or revert a discovered shortcut; every version is stored and diffable.
+- **Handles unseen data**: upload new cases and get per-case results using a frozen baseline.
+- [Optional, delete if not shipped] **Copilot** that explains results in plain language but never computes numbers.
+- [Optional, delete if not shipped] **ML second opinion** (sequence autoencoder), experimental and feature-flagged.
+
+## 3. Design principles
+
+1. **No hardcoded data.** No activity names, column names, thresholds, SLA targets, cost rates or KPI numbers in code or UI. Values come from the workbook's own rules, from statistics computed on the data, or from an explicit, editable *assumption* shown in the UI.
+2. **Domain-agnostic.** The same code runs on all four PS-03 workbooks and on unseen cases with no code changes.
+3. **Fit / apply split.** Baseline statistics are fitted on the public dataset, saved, and applied *frozen* to new cases. Percentiles are never recomputed on a small unseen batch.
+4. **Evidence first.** Every finding carries the event IDs that support it and is labelled as observed fact, computed statistic, or assumption.
+5. **Deterministic.** Same input gives identical output. Fixed tie-breaks, seeded randomness.
+6. **Layered.** The benchmark engine is plain pandas with pure functions. PM4Py is used for discovery and cross-checking only. ML never alters benchmark outputs.
+7. **No causal claims.** Results are phrased as "associated with" and show sample size.
+
+## 4. Architecture
 
 ```mermaid
-flowchart TB
-    WB["Workbooks (.xlsx) / Unseen Upload (.xlsx, .csv)"] --> Ingest["ingest.py & profile.py<br/>Schema Detection + UTC Normalization + QualitySummary"]
-    Ingest --> Engine
-
-    subgraph Engine["Pure-Pandas Zero-I/O Benchmark Engine (backend/engine/)"]
-        Recon["reconstruct.py<br/>CaseTrace + Wait/Proc Decomposition"]
-        Conf["conformance.py<br/>fit_baseline / apply_baseline (Frozen)"]
-        Anal["analytics.py<br/>DFG, Bottlenecks, Variants, Trends"]
-        Opt["optimize.py<br/>Bootstrap CI Replay + Recommendations"]
-        SOP["sop_evolution.py<br/>Desire-Path Overlay + Guardrails"]
-        Cop["copilot.py<br/>Deterministic Router + Grounded Narration"]
-        Views["views.py<br/>Paginated Case Explorer + Explanations"]
-        Recon --> Conf --> Anal --> Opt --> SOP --> Views
-        Views --> Cop
+flowchart LR
+    subgraph Input
+        A[Public workbooks<br/>4 domains]
+        U[Unseen upload<br/>xlsx / csv]
     end
-
-    Engine -.->|"Cross-check only (no overwrite)"| PM4Py["crosscheck.py<br/>PM4Py TBR / Alignment / DFG"]
-    Engine -.->|"Secondary read-only signal (feature-flagged)"| ML["ml_autoencoder.py<br/>PyTorch CPU GRU AE (1,277 params)"]
-
-    Engine --> API["FastAPI REST Layer (backend/app/)<br/>Upload Guard · Timeouts · Logging · No Traceback 500s"]
-    ML --> API
-    API -->|"HTTP/JSON + /api proxy"| UI["React + Vite + TypeScript UI (frontend/)<br/>Overview · Process Map · Cases · Variants<br/>Optimize · Unseen Test · Copilot · Settings"]
+    A --> B[Canonical loader<br/>schema detection, data-quality report]
+    U --> B
+    A --> C[Domain profile<br/>rules from workbook README<br/>plus SOP versions]
+    B --> D[Case reconstruction engine<br/>path, elapsed, waits]
+    C --> D
+    D --> E[Conformance and findings<br/>multi-label, with evidence]
+    C --> E
+    D --> F[Analytics<br/>DFG, bottlenecks, variants]
+    A -. fit once .-> G[(Frozen baseline)]
+    G -- apply --> E
+    G -- apply --> F
+    E --> H[Optimize<br/>replay what-if, recommendations]
+    F --> H
+    E --> I[SOP evolution<br/>adopt / reject / revert]
+    I -- new version --> C
+    E --> R[Dataset registry<br/>public domains plus unseen runs]
+    F --> R
+    H --> J[FastAPI]
+    I --> J
+    R --> J
+    J --> K[React front end]
+    L[PM4Py cross-check] -.-> F
+    L -.-> E
 ```
 
-### Key Architectural Boundaries
-- **`backend/engine/*.py`**: Pure computation over dataframes and dataclasses (`pandas`, `numpy`, `torch`). Zero file reads/writes, network calls, or global mutable state.
-- **`backend/app/`**: Thin FastAPI shell (`DomainRegistry` startup snapshot cache, `X-Request-ID` + structured access logging, `413` streaming upload caps, `504` request timeout middleware, sanitized `500` JSON handler, optional env-keyed `llm_client.py`).
-- **`frontend/src/`**: React 19 + Tailwind CSS v4 + `@xyflow/react` + `@dagrejs/dagre` + `@tanstack/react-virtual`, backed by OpenAPI-generated types ([`schema.d.ts`](./frontend/src/api/schema.d.ts)).
+**Key flows**
 
----
+- **Fit once, apply everywhere.** The public data fits the baseline a single time. Unseen uploads only *apply* the frozen baseline and never refit it.
+- **SOP feedback loop.** Adopting a discovered shortcut creates a new SOP version that feeds back into the domain profile, so conformance is re-evaluated under the new rules. Reverting restores the previous version.
+- **Dataset registry.** Public domains and every unseen run are registered datasets, so all pages (Overview, Process Map, Cases, Variants and Deviations, Optimize) work on unseen cases too.
 
-## 3. Canonical Data Model
+**Backend:** Python 3.12, FastAPI, pandas, PM4Py (cross-check), pytest
+**Frontend:** React, TypeScript, Vite, Tailwind, TanStack Query, React Flow, Recharts
+**Optional:** [PyTorch (autoencoder)], [LLM provider for Copilot narration]
 
-| Model | Scope | Key Fields & Canonical Invariants |
+Routes are thin; all logic lives in `backend/engine/`.
+
+## 5. Data model
+
+**Canonical event table** (produced by the loader from any supported input):
+
+| Column | Meaning |
+|---|---|
+| `event_id` | Stable ID (source row id, else a hash) used as evidence references |
+| `case_id` | Case the event belongs to |
+| `activity` | Activity name as recorded |
+| `timestamp` | UTC timestamp |
+| `resource` | Actor performing the activity |
+| `lifecycle` | Lifecycle marker, if the source has one |
+| `attributes` | All other source columns, preserved |
+
+**Domain profile** (parsed from each workbook's README/rules): standard paths, authorized alternatives, mandatory controls, approval activities, terminal activities, wait/processing definitions, targets and cost rates if present. Each field records its source (`workbook:<sheet>!<ref>`, `inferred`, `assumption` or `missing`).
+
+**CaseTrace** (engine output per case): ordered path, event IDs, start/end, `elapsed_minutes`, per-transition waits, per-activity processing time, `longest_wait`, repeat counts, status (`complete` / `incomplete`).
+
+**Finding**: type, event IDs, expected vs observed step, reason. Types: `SKIPPED_MANDATORY_CONTROL`, `REPEATED_APPROVAL`, `REWORK_LOOP`, `OUT_OF_ORDER`, `EXTRA_ACTIVITY`, `QUEUE_DELAY`, `UNAUTHORIZED_FAST_PATH`, `UNKNOWN_ACTIVITY`.
+
+**Definitions** (taken from the dataset README):
+- Waiting time: [paste the README definition]
+- Processing time: [paste the README definition]
+- Tie-break for identical timestamps within a case: [e.g. lifecycle rank, else original row order]
+- Queue-delay rule: [e.g. wait above the baseline p90 for that transition]
+
+## 6. How each PS-03 requirement is met
+
+| Capability the brief expects | How it is met | Where |
 |---|---|---|
-| `DomainProfile` | Workbook rules & SOP | `domain_id`, `sop_digest`, `standard_paths`, `authorized_alternatives` (with condition predicates), `mandatory_controls`, `terminal_activities`, `time_convention`, `cost_rates`, `source_of_each_field`. |
-| Canonical `events` | Ingested UTC table | Normalized `event_id`, `case_id`, `activity`, `timestamp` (UTC), `lifecycle`, `resource`, `step_instance`, plus `QualitySummary` (`detection_confidence`, `quarantined_rows`, `dropped_duplicate_row_refs`). |
-| `CaseTrace` | Single reconstructed case | `case_id`, `ordered_path`, `event_ids`, UTC `start_ts` / `end_ts`, `elapsed_minutes` (`float`), `waits` (`TransitionWait`), `processing` (`ActivityProcessing`), `longest_wait`, `status` (`complete \| incomplete`), `reconciliation_gap_minutes`, `clock_anomalies`. |
-| `BaselineStats` | Frozen public reference | `schema_version`, `sop_digest`, `fitted_at_utc`, complete & standard `elapsed_minutes` quantiles (`median`, `p75`, `p90`), per-transition wait thresholds (`>= min_transition_samples`), `median` per step. Never refitted during `apply`. |
-| `CaseConformance` | Rule evaluation | `conformance` (`STANDARD \| AUTHORIZED_ALTERNATIVE \| DEVIATING \| INCOMPLETE`), `impact` (`harmful \| beneficial \| candidate_beneficial \| investigate \| neutral`), `findings` (each carrying `finding_type`, `expected`, `observed`, `reason`, `event_ids`, `epistemic_type`). |
-| `ViewAssumptions` | Explicit user knobs | `approval_activities`, `wait_delay_percentile` (`p90 \| p75`), `min_transition_samples`, `min_variant_share`, `hourly_cost_rate`, `cases_per_year`, `automation_speedup_pct`, `sla_target_minutes`. All explicitly editable via UI & `PUT /api/assumptions`. |
+| Process discovery from shuffled lifecycle logs | Deterministic sort with fixed tie-break; case traces; DFG cross-checked against PM4Py | `backend/engine/reconstruct.py`, `analytics.py` |
+| Conformance vs standard and authorized alternative SOPs | Rules loaded from workbook into the domain profile; multi-label findings | `profile.py`, `engine/conformance.py` |
+| Bottleneck analysis, waiting/processing time, repeat work, missing controls | Per-edge wait stats, total-delay ranking, rework stats, skipped-control findings | `engine/analytics.py` |
+| Explain findings with event evidence, avoid unsupported causal claims | Evidence event IDs on every finding; deterministic reasons; "associated with" language | all engine modules, case drawer UI |
+| Recommend changes, quantify benefits, handle new cases | Replay simulation with bootstrap CI; ranked recommendations; frozen-baseline unseen run | `engine/optimize.py`, `/api/unseen/run` |
 
----
+## 7. Setup and run
 
-## 4. Rubric Traceability Matrix
+**Requirements:** Python 3.12, Node [version], [Docker (optional)]
 
-| Requirement | Implementation Evidence | Verification |
-|---|---|---|
-| **Domain-agnostic engine (0 hardcoding)** | [`profile.py`](./backend/profile.py), [`ingest.py`](./backend/ingest.py), [`engine/*.py`](./backend/engine) | [`test_zero_hardcoded_activity_domain_or_kpi_literals_in_source`](./backend/tests/test_production_hardening.py), [`no-hardcoded-data.test.ts`](./frontend/tests/no-hardcoded-data.test.ts) |
-| **Canonical UTC time & exact decomposition** | [`reconstruct.py`](./backend/engine/reconstruct.py) (`abs(reconciliation_gap_minutes) < 1e-9`) | [`test_reconstruct.py`](./backend/tests/test_reconstruct.py) + independent `pandas` parity check in [`test_api.py`](./backend/tests/test_api.py) |
-| **Strict fit / apply separation** | [`conformance.py`](./backend/engine/conformance.py) (`fit_baseline`, `apply_baseline`), [`registry.py`](./backend/app/registry.py) | [`test_unseen.py`](./backend/tests/test_unseen.py) (`1`-case & `25`-case batches preserve server `baseline_summary`) |
-| **Evidence & epistemic discipline** | Every finding emits `event_ids` + `epistemic_type` (`observed fact` \| `computed statistic` \| `assumption`); `"associated with"` + `n=` wording | [`CaseDetailDrawer.tsx`](./frontend/src/components/domain/CaseDetailDrawer.tsx), [`ResourceSwimlaneTimeline.tsx`](./frontend/src/components/domain/ResourceSwimlaneTimeline.tsx) |
-| **Overview + X-Ray Process Map + Cases** | [`Overview.tsx`](./frontend/src/pages/Overview.tsx), [`ProcessMap.tsx`](./frontend/src/pages/ProcessMap.tsx), [`Cases.tsx`](./frontend/src/pages/Cases.tsx) | [`pagesSmoke.test.tsx`](./frontend/tests/pagesSmoke.test.tsx) (`32` domain×page smoke tests) |
-| **What-If Simulator + SOP Evolution** | [`optimize.py`](./backend/engine/optimize.py), [`sop_evolution.py`](./backend/engine/sop_evolution.py), [`Optimize.tsx`](./frontend/src/pages/Optimize.tsx) | [`test_optimize.py`](./backend/tests/test_optimize.py), [`test_sop_evolution.py`](./backend/tests/test_sop_evolution.py) |
-| **Unseen Batch Test + Grader** | [`unseen_routes.py`](./backend/app/routes/unseen_routes.py), [`BatchUploadPanel.tsx`](./frontend/src/components/domain/BatchUploadPanel.tsx), [`answerKeyGrader.ts`](./frontend/src/utils/answerKeyGrader.ts) | [`test_unseen.py`](./backend/tests/test_unseen.py), [`answerKeyGrader.test.ts`](./frontend/tests/answerKeyGrader.test.ts) |
-| **Grounded Copilot (no math in LLM)** | [`copilot.py`](./backend/engine/copilot.py), [`llm_client.py`](./backend/app/llm_client.py), [`DockedCopilotPanel.tsx`](./frontend/src/components/domain/DockedCopilotPanel.tsx) | [`test_copilot.py`](./backend/tests/test_copilot.py) (20 questions across 4 domains with keys removed + hallucination rejection) |
-| **Feature-flagged ML second opinion** | [`ml_autoencoder.py`](./backend/engine/ml_autoencoder.py), [`ml_routes.py`](./backend/app/routes/ml_routes.py), [`docs/ML_VALIDATION.md`](./docs/ML_VALIDATION.md) | [`test_ml_second_opinion.py`](./backend/tests/test_ml_second_opinion.py) (byte-identical benchmarks when off vs on) |
-| **Hardening, Determinism & Packaging** | `Makefile`, [`run.sh`](./run.sh), `Dockerfile`s, `docker-compose.yml`, [`verify_determinism.py`](./backend/scripts/verify_determinism.py) | [`test_production_hardening.py`](./backend/tests/test_production_hardening.py) (`413`/`504`/`500` guards + 2-run diff) |
-
----
-
-## 5. Assumptions & Limitations
-
-### Explicit User-Editable Assumptions (`epistemic_type: "assumption"`)
-- **Hourly Cost Rate (`hourly_cost_rate` / `cost_rate_per_hour`)**: Derived from workbook `cost_rates` metadata when present; otherwise `ViewAssumptions` leaves KPI rework cost explicitly `null` (`assumption`-gated), while interactive optimization simulations fall back cleanly to an editable `OptimizationAssumptions` default (`$75/hr`) tagged `assumption` in both API JSON and the UI [`CostAssumptionChip`](./frontend/src/components/domain/CostAssumptionChip.tsx).
-- **SLA Target (`sla_target_minutes`)**: Left `null` unless workbook rules provide it or the user supplies an explicit value in **Data & Assumptions**; gauge needles compare against the computed standard baseline median when `sla_target_minutes` is unset.
-- **Delay Threshold (`wait_delay_percentile`)**: Configurable `p90` (default) vs `p75` over transitions with sample size `>= min_transition_samples` (`3`).
-- **Automation Speedup (`automation_speedup_pct`)**: Editable percentage (`50%` default) used solely for `"automate_step"` scenarios.
-
-### Known Limitations
-1. **Synthetic Benchmarks & Small Sample Size (`N = 125` / domain)**: All four PS-03 datasets are clean `125`-case synthetic logs (`~68–75` normal complete traces, `~4–6` `INCOMPLETE` cases). Rare path support thresholding (`min_variant_share`, minimum `5` cases at `N=125`) and bootstrap CI widths explicitly surface low-`n` uncertainty (`insufficient_evidence` tag).
-2. **Associational, Not Causal**: Resource workload delays, skip co-occurrences, and replay estimates describe statistical associations (`"associated with ... (n=...)"`), never proven root-cause causality without controlled process experiments.
-3. **ML Autoencoder Timing Blind Spot**: As documented in [`docs/ML_VALIDATION.md`](./docs/ML_VALIDATION.md), the activity-sequence autoencoder inspects step ordering without timestamps and detects **`100%`** of `REWORK_LOOP` and `SKIPPED_MANDATORY_CONTROL` deviations, while catching only **`32.6%–43.9%`** of `QUEUE_DELAY` cases (exclusively when paired with structural anomalies). Pure sequence anomalies must **never** override deterministic wait-tail detection.
-4. **Right-Censoring (`INCOMPLETE` Cases)**: Open traces lack a terminal event; they are explicitly excluded from `DEVIATING` control-skip accusations and turnaround medians (`Policy P4`), while included cleanly in raw counts.
-5. **In-Memory Session State**: Adopted SOP versions (`v1 -> v(n+1)`) and the latest `/api/unseen/run` inspection pool are stored thread-safely in process memory per server worker (`uvicorn` single-worker default).
-
----
-
-## 6. How Unseen Batch Evaluation Works (`POST /api/unseen/run`)
-
-1. **Upload & Input Guard**: Upload `.xlsx` or `.csv` (`<= 25 MB` streamed chunk guard; HTTP `413` if oversized, `400` on unsupported extension, `422` on empty/corrupted payload).
-2. **Schema Inference & Low-Confidence Confirmation**: `ingest.py` scores columns via value/name heuristics; if required fields drop below threshold, HTTP `422 schema_detection_low_confidence` returns scored candidate columns so the user can confirm overrides without guessing silently.
-3. **Frozen Apply Mode**: Traces are reconstructed in canonical UTC (`reconstruct_log`) and evaluated strictly against the server's **frozen** public `BaselineStats` (`apply_baseline`). New batches **never** mutate baseline medians, `p90` cutoffs, or ML percentiles.
-4. **Data-Quality-First Display & Exports**: UI renders `QualitySummary` counts, quarantine rows, timezone provenance, and mapping confidence before displaying per-case `ordered_path`, `elapsed_minutes`, `longest_wait`, conformance, evidence `event_ids`, processing duration (`ms`), and downloadable **CSV / JSON** exports.
-5. **Client-Side Answer-Key Self-Grader**: Uploading an answer-key CSV (`case_id, ordered_path, elapsed_minutes, longest_wait_minutes`, optional conformance/findings) computes exact path match %, elapsed/longest-wait MAE & Max error, and Flagged-Set F1 in-browser ([`answerKeyGrader.ts`](./frontend/src/utils/answerKeyGrader.ts)).
-
----
-
-## 7. Quick Start (One-Command Run & Containers)
-
-> **Data Setup Prerequisite:** Per [`AGENTS.md`](./AGENTS.md), raw `.xlsx`/`.xls` workbooks are excluded from Git. Ensure the four PS-03 `.xlsx` files reside in `./data/` (or set `INNOVEDAM_DATA_DIR=/path/to/workbooks`).
-
-### Local One-Command Launch (macOS / Linux)
 ```bash
-cp .env.example .env          # Optional: configure overrides or API keys
-./run.sh                      # Or: make run
-```
-`./run.sh` verifies `./data/*.xlsx`, ensures Python (`uv sync --dev`) and Node (`npm ci`) dependencies, starts FastAPI on `http://127.0.0.1:8000` and Vite on `http://127.0.0.1:5173`, waits cleanly for `/health`, and tears down both processes on `Ctrl+C`.
+# 1. Data: place the released workbooks in ./data
+#    PS03_1_Client_Delivery.xlsx, PS03_2_Procure_to_Pay.xlsx,
+#    PS03_3_IT_Incident.xlsx, PS03_4_Employee_Onboarding.xlsx
 
-### Docker Compose
-```bash
-docker compose up --build     # Or: make docker
-# Open http://127.0.0.1:5173 (Nginx proxies /api/* -> backend:8000)
+# 2. Backend
+cd backend
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+uvicorn app.main:app --reload --port [8000]
+
+# 3. Frontend (new terminal)
+cd frontend
+npm install
+npm run dev
 ```
 
-### Verification Commands (`Makefile`)
+One-command alternative: `[make dev]` or `[docker compose up]`.
+
+Open `http://localhost:[5173]`. The dataset selector in the header switches between the four domains. No internet connection or paid API is required.
+
+Environment variables: see `.env.example`. [Optional: `LLM_API_KEY` enables LLM narration in the Copilot; without it the Copilot uses deterministic templates.]
+
+## 8. Running the unseen-data test
+
+**From the UI:** go to **Unseen Test**, choose the domain, drop in an `.xlsx` or `.csv` containing the new cases, and click **Run analysis**. You get a data-quality report, a per-case results table (ordered path, elapsed minutes, longest wait, status, conformance, findings with evidence), and CSV/JSON export. The run is also registered as a dataset, so Overview, Process Map, Cases and Variants & Deviations show the unseen cases too.
+
+**From the command line:**
+
 ```bash
-make test         # Backend pytest + coverage report; Frontend Vitest smoke + tsc + vite build
-make cold-start   # Wipes cached ML artifacts & runs 2-pass full API diff across all 4 domains
-make audit        # Zero hardcoded domain/activity/cost/KPI literal checks
+curl -X POST http://localhost:[8000]/api/unseen/run \
+  -F "file=@unseen_cases.xlsx" \
+  -F "domain=[domain_id]"
+```
+
+**Notes on behavior:**
+- The frozen baseline from the public data is applied; nothing is refit on the uploaded batch.
+- A file with only an `Event_Log` sheet is accepted; columns are detected by content, with a confirmation step if confidence is low.
+- Unknown activities are flagged `UNKNOWN_ACTIVITY`; open cases are reported as `incomplete`, not treated as finished.
+
+## 9. API reference
+
+All analytics endpoints accept `?domain=<domain_id>`. Every response includes `meta` (`domain`, `analysis_id`, `generated_at`, `baseline_version`, `n_cases`, `assumptions_used`).
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/api/domains` | Public datasets and registered unseen runs |
+| GET | `/api/kpis` | Conformance, rework, cycle time, cost of waiting |
+| GET | `/api/process-graph` | Nodes/edges; layers: observed, standard, diff |
+| GET | `/api/bottlenecks` | Ranked by total delay, with p90 |
+| GET | `/api/variants` | Variants with frequency, elapsed, conformance |
+| GET | `/api/deviations` | Findings taxonomy with counts |
+| GET | `/api/cases` | Filterable, sortable, paginated case list |
+| GET | `/api/cases/{id}` | Trace, waits, findings with evidence, narrative |
+| GET | `/api/trends`, `/api/volume-heatmap` | Time-based views |
+| GET/PUT | `/api/assumptions` | View and edit assumptions (e.g. cost rate) |
+| POST | `/api/simulate` | Replay-based what-if |
+| GET | `/api/recommendations` | Ranked, evidence-backed actions |
+| GET/POST | `/api/sop/...` | Candidates, adopt, reject, revert, versions, diff |
+| POST | `/api/unseen/run` | Analyze unseen cases with the frozen baseline |
+| DELETE | `/api/unseen/{run_id}` | Remove a stored unseen run |
+| POST | `/api/copilot` | [Optional] Explanations with cited evidence |
+
+Interactive docs: `http://localhost:[8000]/docs`.
+
+## 10. Evaluation evidence
+
+> Replace every placeholder with real output from your test runs. Do not report numbers you did not measure.
+
+**Metamorphic tests.** Real cases from each workbook were mutated with known ground truth and the engine was checked for exact recovery of path, elapsed minutes, longest wait and findings.
+
+| Scenario | Domains tested | Result |
+|---|---|---|
+| Mandatory control deleted | [4/4] | [pass/fail] |
+| Approval duplicated | [4/4] | [pass/fail] |
+| Rework loop inserted | [4/4] | [pass/fail] |
+| Added delay before a step | [4/4] | [pass/fail] |
+| Case truncated (incomplete) | [4/4] | [pass/fail] |
+| Authorized alternative path | [4/4] | [pass/fail] |
+| Combined mutations | [4/4] | [pass/fail] |
+| Shuffled rows / changed timestamp formats / renamed columns | [4/4] | [pass/fail] |
+
+**Hold-out self-grade.** [N] public cases per domain were held out and run through `/api/unseen/run`: path match [x]%, elapsed-minutes error [x], longest-wait error [x], findings F1 [x].
+
+**Determinism.** Two full runs produced identical outputs: [yes / diff summary].
+
+**Performance.** [25] cases analyzed in [X] ms.
+
+**Cross-check.** DFG edge counts match PM4Py's `discover_dfg`: [yes/no]. Rule-based conformance vs PM4Py disagreements are logged in `docs/CROSSCHECK.md`: [summary].
+
+**Failure scenarios handled:** malformed file, missing timestamps (quarantined with row references), unknown activity, missing Cases sheet, low column-detection confidence, missing baseline file.
+
+[Optional] **ML second opinion.** Overlap with rule-based findings and failure cases are in `docs/ML_VALIDATION.md`. With the feature flag off, benchmark outputs are byte-identical.
+
+## 11. Assumptions
+
+- Waiting/processing definitions follow the dataset README ([cite section]).
+- Cost of waiting uses `cost_rate_per_hour` = [value], which is an **assumption** (source: [workbook / default]); it is editable in the UI and echoed in every response that uses it.
+- Queue-delay threshold: [rule], fitted on the public data.
+- Minimum evidence for variants and SOP-candidate detection: [rule derived from dataset size].
+- A faster but unauthorized path is a *candidate*, never automatically labelled beneficial.
+- [Any other assumption you made while resolving the recon "open questions"]
+
+## 12. Limitations
+
+- All datasets are synthetic with injected conditions; results do not represent real-world business performance or predictive accuracy.
+- Small samples (~125 cases per domain): variants with few cases are tagged "insufficient evidence", and confidence intervals are wide.
+- Savings estimates depend on the cost-rate assumption and a replay model that assumes other steps are unchanged.
+- Association is not causation; findings flag where to investigate, not why it happened.
+- Production use would need validation on real enterprise data, access control, and an ingestion pipeline for live systems.
+- [Any known bugs or unfinished parts, listed honestly]
+
+## 13. Contribution and disclosure
+
+**Team roles**
+
+| Member | Role | Contribution |
+|---|---|---|
+| **Yashvardhan** | Backend and integration lead | Backend and process engine (case reconstruction, conformance, analytics, frozen-baseline design), FastAPI layer, unseen-data pipeline and tests, frontend–backend integration, and overall project assembly (README, setup, packaging) |
+| **Mahi Borikar** (1st year) | Frontend | Frontend development: building and refining the user interface and pages in the React app |
+| **Krishna Keswani** (1st year) | Frontend | Frontend development: building and refining the user interface and pages in the React app |
+| **Archit Adarsh** | Research | Research on process-mining practice, industry evidence and existing solutions that shaped the problem framing and approach |
+| **Siddharth Mohan** | Applied process intelligence | Process-mining methodology and domain guidance: how conformance, bottlenecks and deviations should be interpreted and evaluated |
+
+Every member can explain and defend the part they worked on during the technical defence.
+
+**Third-party libraries:** FastAPI, Uvicorn, pandas, NumPy, openpyxl, PM4Py, pytest, [PyTorch], React, Vite, TypeScript, Tailwind CSS, TanStack Query, React Flow, Recharts, openapi-typescript. [Add the rest from `requirements.txt` / `package.json`.]
+
+**AI and tooling disclosure:** Code was developed with AI coding assistance ([Google Antigravity], [Claude for planning and prompt design]). All generated code was reviewed, tested against the released data, and verified by the team. [Describe which parts were AI-assisted and how you verified them.] [If used: Copilot narration uses model `[name]` and never computes figures.]
+
+**Reused code and assets:** [None / list]. The dashboard layout was inspired by a reference dashboard screenshot; no code was copied from it.
+
+**Data:** Only the released synthetic INNOVEDAM workbooks were used. No real employee records or production systems were accessed. Jury files are not included in this repository.
+
+## 14. Repository layout
+
+```
+.
+├── backend/
+│   ├── app/                 # FastAPI routes (thin)
+│   ├── engine/              # reconstruct, conformance, analytics, optimize, sop
+│   ├── profile.py           # DomainProfile loader
+│   └── tests/               # unit, metamorphic and e2e tests
+├── frontend/                # React app
+├── data/                    # released workbooks (not committed if restricted)
+├── docs/                    # RECON.md, CROSSCHECK.md, [ML_VALIDATION.md], UNSEEN_DEBUG.md
+├── AGENTS.md                # project rules used during development
+└── README.md
 ```
 
 ---
 
-## 8. Observed Evaluation Evidence
-
-All figures below were measured directly on the real PS-03 workbooks in this workspace:
-
-### Backend Test Suite & Line Coverage (`uv run pytest --cov --cov-report=term-missing`)
-- **Result:** **`49 passed` (`0` failed)** across 13 test suites; **`90%` overall coverage** (`5,987` statements across `app/`, `engine/`, `ingest.py`, `profile.py`, `crosscheck.py`, `baseline_io.py`, `ml_artifacts.py`), including **`100%`** statement coverage across all 8 domain API route modules and Pydantic schemas.
-
-### Metamorphic Ground-Truth Mutations & 25-Case Hold-Out Parity ([`test_unseen.py`](./backend/tests/test_unseen.py))
-- **10/10 metamorphic mutations × 4 domains (`40` ground-truth cases):** Deleted mandatory control, duplicated approval, rework loop insertion, 24h queue wait delay, incomplete truncation, authorized/unauthorized alternative paths, combined defects, shuffled rows, mixed Excel-serial/UTC/slash/`+05:30` timestamps, and fully renamed CSV columns — **`100%` exact path, elapsed, longest-wait, and finding parity**.
-- **25-case held-out unseen batches × 4 domains (`POST /api/unseen/run`):** **25/25** exact `ordered_path` match (**`100.00%`**), **`0.00 min`** elapsed MAE, **`0.00 min`** longest-wait MAE, **`1.0000`** Flagged-Set F1 (`85.2–106.1 ms` runtime per domain).
-
-### Cold-Start & Full-Pipeline Determinism ([`verify_determinism.py`](./backend/scripts/verify_determinism.py))
-- Deleting cached artifacts and executing two full independent pipeline passes across **93** JSON API endpoint snapshots (`/api/domains`, `/api/kpis`, `/api/process-graph` × 3 layers, `/api/bottlenecks`, `/api/variants`, `/api/deviations`, `/api/cases`, `/api/cases/{id}`, `/api/health-radar`, `/api/volume-heatmap`, `/api/trends`, `/api/assumptions`, `/api/recommendations`, `/api/sop/*`, `/api/ml/*`, `/api/simulate`, `/api/copilot`, and `/api/unseen/run` across all 4 domains) produced **zero semantic or analytical diffs**.
-
-### PM4Py Cross-Check & ML Validation
-- **PM4Py Cross-Check ([`docs/CROSSCHECK.md`](./docs/CROSSCHECK.md)):** **`125/125`** binary control-flow fitness agreement and **`100%`** DFG count agreement (`12` edges each; `878 / 886 / 864 / 870` transitions) across all 4 domains.
-- **ML Second Opinion ([`docs/ML_VALIDATION.md`](./docs/ML_VALIDATION.md)):** Compact 1-layer GRU (`1,277` params, `3.11–3.38 s` CPU fit/domain) achieves **`0.8713–0.9159`** OOF F1 (`1.0000` recall) on `DEVIATING` conformance, leaves all benchmark JSON responses **byte-identical** with the feature flag ON vs OFF, and exposes pure `QUEUE_DELAY` misses transparently (`32.6%–43.9%` recall).
-
-### Frontend Smoke Tests & Literal Audit
-- **`npm run test` (`vitest run`):** **`79 passed`** (`4` answer-key grader tests, `42` no-hardcoded-data UI source scans, `32` real-data page render smoke tests covering all `8` routes × all `4` domains, plus `RootErrorBoundary` no-stack-trace assertion).
-- **`npm run build` (`tsc --noEmit && vite build`):** **`0` TypeScript or Vite bundler errors** (`2,322` modules transformed cleanly).
-
----
-
-## 9. Contribution & Disclosure
-
-### Code Provenance
-- All domain-agnostic ingestion helpers, profiling, pure-pandas trace reconstruction, baseline fit/apply conformance logic, analytics, bootstrap simulation, SOP desire-path evolution, grounded Copilot templates, PyTorch GRU autoencoder helpers, FastAPI shell, and React frontend components were authored specifically inside this repository. Zero external proprietary code snippets or benchmark domain files were copied into application sources.
-
-### Third-Party Libraries
-
-#### Backend (`Python 3.12`, locked via [`backend/uv.lock`](./backend/uv.lock))
-| Library | Locked Version | Role |
-|---|---|---|
-| `fastapi` | `0.165.0` | REST routing, dependency injection, OpenAPI schema, structured handlers |
-| `uvicorn` | `0.55.0` | ASGI HTTP server |
-| `pydantic` | `2.14.4` | Strict request/response schema validation |
-| `pandas` | `3.1.1` | Core zero-I/O tabular/event reconstruction, analytics & conformance engine |
-| `numpy` | `2.5.5` | Quantile computations & seeded bootstrap resampling |
-| `scipy` | `1.18.1` | Statistical primitives supporting `pandas` / `pm4py` |
-| `openpyxl` | `3.1.5` | Excel `.xlsx` multi-sheet metadata & serial timestamp ingestion |
-| `pm4py` | `2.7.23.15` | Secondary Petri net replay, alignment, and DFG cross-check ([`crosscheck.py`](./backend/crosscheck.py)) |
-| `torch` | `2.15.0` | CPU-only feature-flagged Denoising GRU Sequence Autoencoder |
-| `python-multipart` | `0.0.34` | Streaming multipart `.xlsx`/`.csv` uploads on `/api/unseen/run` |
-| `httpx` | `0.29.0` | Optional env-keyed REST transport for Copilot + FastAPI `TestClient` |
-| `pytest` / `pytest-cov` / `coverage` | `9.2.0` / `7.1.0` / `7.17.5` | Automated regression, metamorphic & coverage test harness |
-
-#### Frontend (`Node`, resolved via [`frontend/package-lock.json`](./frontend/package-lock.json))
-| Library | Installed Version | Role |
-|---|---|---|
-| `react` / `react-dom` | `19.3.1` | Component UI rendering |
-| `react-router-dom` | `7.18.7` | Client-side routing across 8 pages |
-| `@tanstack/react-query` | `5.108.4` | Typed server state caching & domain-scoped refetching |
-| `@tanstack/react-virtual` | `3.14.28` | Windowed virtualization in the Cases Explorer |
-| `@xyflow/react` + `@dagrejs/dagre` | `13.0.3` + `3.1.4` | Interactive layered X-Ray Process Map & forward-only DAG layout |
-| `lucide-react` | `1.83.0` | Monochrome vector UI iconography |
-| `tailwindcss` + `@tailwindcss/vite` | `4.3.5` | Utility-first styling system |
-| `typescript` + `vite` + `openapi-typescript` | `5.9.3` / `6.4.6` / `7.13.0` | Strict static type checking, bundling & OpenAPI TS client generation |
-| `vitest` + `jsdom` + `@testing-library/react` + `glob` | `4.1.12` / `29.1.1` / `16.3.3` / `14.0.6` | Automated unit, literal-scan, and 4-domain × 8-page DOM smoke suite |
-
-#### Container Runtime & Infrastructure
-- Docker base images: `python:3.12-slim`, `node:22-alpine`, `nginx:1.27-alpine`, `uv==0.6.14`.
-
-### Tools & AI Coding Assistance Used
-- **AI Coding Assistant:** **Antigravity (Google DeepMind agentic coding assistant / Gemini)** used for architecture planning, test-driven code generation, verification harness authoring, and documentation drafting — all outputs verified directly against automated pytest, Vitest, Docker Compose config validation, and fresh-clone execution runs.
-- **Engineering & Verification Tooling:** `uv`, Python `3.12.13`, `pytest` / `coverage`, Node / `npm` / `Vitest`, `docker compose`, Git, and `curl`.
+*Built during INNOVEDAM 2026 at Vedam School of Technology, Pune.*
