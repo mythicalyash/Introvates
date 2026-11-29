@@ -6,7 +6,11 @@ import { Badge, EpistemicBadge } from '../ui/Badge'
 import { ErrorState } from '../ui/ErrorState'
 import { Skeleton } from '../ui/Skeleton'
 import { computeCaseBadges } from './caseBadges'
-import { formatEventChipMeta, formatFindingForDisplay } from './findingDisplay'
+import {
+  formatCaseAttributeEntries,
+  formatEventChipMeta,
+  formatFindingForDisplay,
+} from './findingDisplay'
 import { ResourceSwimlaneTimeline } from './ResourceSwimlaneTimeline'
 
 export function CaseDetailDrawer({
@@ -44,6 +48,9 @@ export function CaseDetailDrawer({
   const highlightedSet = new Set(highlightedIds)
   const eventById = new Map(
     (detail?.events ?? []).map((ev) => [ev.event_id, ev]),
+  )
+  const caseAttributeEntries = formatCaseAttributeEntries(
+    detail?.case_attributes,
   )
 
   const toggleHighlight = (eids: string[], label: string, fIdx?: number) => {
@@ -470,6 +477,29 @@ export function CaseDetailDrawer({
                   </table>
                 </div>
               </div>
+
+              {caseAttributeEntries.length > 0 ? (
+                <div className="space-y-2">
+                  <h4 className="text-xs font-semibold uppercase tracking-wide text-text-secondary">
+                    Case Details ({caseAttributeEntries.length})
+                  </h4>
+                  <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-3">
+                    {caseAttributeEntries.map((attr) => (
+                      <div
+                        key={attr.key}
+                        className="rounded-xl border border-border bg-bg-app/60 px-3 py-2 text-xs"
+                      >
+                        <div className="text-[10px] uppercase tracking-wide text-text-muted">
+                          {attr.label}
+                        </div>
+                        <div className="mt-0.5 font-medium text-text-primary">
+                          {attr.value}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
             </>
           ) : null}
         </div>

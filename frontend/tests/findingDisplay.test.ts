@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { CaseEventRow, CaseFinding } from '../src/api/types'
 import {
+  formatCaseAttributeEntries,
   formatEventChipMeta,
   formatFindingForDisplay,
   getFindingLabel,
@@ -131,5 +132,24 @@ describe('findingDisplay plain-English formatter', () => {
     expect(chip.chipText).toBe('CASE1-03-E · Step A (Complete)')
     expect(chip.tooltip).toContain('Step A complete at')
     expect(chip.tooltip).toContain('R01')
+  })
+
+  it('formats dynamic case attributes cleanly without hardcoded columns', () => {
+    const entries = formatCaseAttributeEntries({
+      priority: 'Critical',
+      opened_at: '2026-09-01T05:29:00+00:00',
+      route_authorization: 'Approved',
+      empty_field: null,
+    })
+    expect(entries.map((e) => e.label)).toEqual([
+      'Priority',
+      'Opened At',
+      'Route Authorization',
+      'Empty Field',
+    ])
+    expect(entries[0].value).toBe('Critical')
+    expect(entries[1].value).toContain('2026-09-01')
+    expect(entries[2].value).toBe('Approved')
+    expect(entries[3].value).toBe('—')
   })
 })

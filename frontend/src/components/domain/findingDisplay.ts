@@ -277,3 +277,34 @@ export function formatEventChipMeta(
     tooltip: `${event.activity}${lc} at ${ts}${actor}`,
   }
 }
+
+function formatAttributeKey(key: string): string {
+  return key
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (ch) => ch.toUpperCase())
+}
+
+function formatAttributeValue(value: unknown): string {
+  if (value === null || value === undefined || value === '') return '—'
+  if (typeof value === 'string') {
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) {
+      return formatUtcTimestamp(value)
+    }
+    return value
+  }
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No'
+  if (typeof value === 'number') return String(value)
+  return JSON.stringify(value)
+}
+
+/** Convert dynamic case-sheet attributes into labeled key/value pairs for UI display. */
+export function formatCaseAttributeEntries(
+  attributes: Record<string, unknown> | undefined | null,
+): Array<{ key: string; label: string; value: string }> {
+  if (!attributes) return []
+  return Object.entries(attributes).map(([key, val]) => ({
+    key,
+    label: formatAttributeKey(key),
+    value: formatAttributeValue(val),
+  }))
+}
