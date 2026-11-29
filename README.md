@@ -123,4 +123,262 @@ The current analytical snapshot contains **125 cases**.
 
 These figures represent findings from the current dataset and should not be interpreted as universally applicable enterprise statistics.
 
-**Important:** "QA not recorded" means the corresponding QA activity was not found in the analyzed event log. It does not, by itself, prove that QA was not performed. Similarly, repeated approvals and rework patterns require contextual
+**Important:** "QA not recorded" means the corresponding QA activity was not found in the analyzed event log. It does not, by itself, prove that QA was not performed. Similarly, repeated approvals and rework patterns require contextual interpretation.
+
+---
+
+## How It Works
+
+```text
+             EVENT LOG INPUT
+                    │
+                    ▼
+        ┌─────────────────────┐
+        │ Data Preparation    │
+        │ & Validation        │
+        └──────────┬──────────┘
+                   │
+                   ▼
+        ┌─────────────────────┐
+        │ Process             │
+        │ Reconstruction      │
+        └──────────┬──────────┘
+                   │
+                   ▼
+        ┌─────────────────────┐
+        │ Workflow & SOP      │
+        │ Analysis            │
+        └──────────┬──────────┘
+                   │
+                   ▼
+        ┌─────────────────────┐
+        │ Pattern & Anomaly   │
+        │ Detection           │
+        └──────────┬──────────┘
+                   │
+                   ▼
+        ┌─────────────────────┐
+        │ Evidence & Findings │
+        └──────────┬──────────┘
+                   │
+                   ▼
+        ┌─────────────────────┐
+        │ Improvement Insights│
+        └─────────────────────┘
+```
+
+### Pipeline Stages
+
+**1. Data ingestion**
+
+Load operational event data containing case identifiers, activities, timestamps, and other relevant attributes.
+
+**2. Data preparation**
+
+Prepare and validate the event log for analysis, including handling relevant data-quality issues.
+
+**3. Process reconstruction**
+
+Organize events into case-level execution sequences and reconstruct the observed workflow.
+
+**4. Workflow analysis**
+
+Analyze activity transitions, recurring paths, process variations, and execution patterns.
+
+**5. Detection and analysis**
+
+Identify potential deviations, anomalies, repeated activities, rework candidates, and missing recorded activities.
+
+**6. Evidence generation**
+
+Connect analytical findings to the underlying cases and events so that stakeholders can investigate them.
+
+**7. Decision support**
+
+Translate findings into opportunities for process investigation, optimization, and potential SOP evolution.
+
+---
+
+## Example Findings
+
+### Missing Recorded Quality Assurance
+
+**Observation:** A case does not contain a recorded QA event.
+
+**Potential implication:** A mandatory control may have been missed, or the activity may not have been captured in the available log.
+
+**Recommended action:** Verify the case against the responsible team's records and determine whether the process or logging system needs improvement.
+
+### Repeated Approvals
+
+**Observation:** An approval activity appears multiple times within a case.
+
+**Potential implication:** Potentially unnecessary approval cycles, reapproval after changes, or legitimate multi-level authorization.
+
+**Recommended action:** Investigate the approval context, roles, and associated changes before recommending simplification.
+
+### Potential Rework
+
+**Observation:** A case returns to an earlier activity after progressing further through the workflow.
+
+**Potential implication:** Rework, change requests, iteration, or a normal business process variant.
+
+**Recommended action:** Examine the sequence and context to determine the cause of the return.
+
+### Alternative Workflow
+
+**Observation:** A case follows a path different from the expected workflow.
+
+**Potential implication:** A legitimate process alternative, an undocumented practice, or a possible control bypass.
+
+**Recommended action:** Validate the path with the process owner before deciding whether the SOP should be updated or the deviation investigated.
+
+---
+
+## Technology
+
+The project uses a data-driven analytical approach combining event-log processing, process analysis, and machine-learning experimentation.
+
+The repository includes:
+
+- **Python** — data processing and analytical pipeline
+- **Jupyter Notebook** — experimentation and analysis
+- **Machine Learning** — anomaly and pattern analysis experimentation
+- **Backend** — analytical and application logic
+- **Frontend** — user-facing interface
+- **Process Intelligence** — workflow reconstruction and process analysis
+
+The exact dependencies and execution commands are maintained alongside the implementation and should be verified against the current repository configuration.
+
+---
+
+## Repository Structure
+
+```text
+Introvates/
+│
+├── Process_Intelligence_Pipeline.ipynb
+│
+├── backend/
+│   └── Backend application and analytical logic
+│
+├── frontend/
+│   └── User interface
+│
+├── docs/
+│   └── Project documentation
+│
+├── README.md
+└── .gitignore
+```
+
+---
+
+## Running the Project
+
+### 1. Clone the repository
+
+```bash
+git clone https://github.com/mythicalyash/Introvates.git
+cd Introvates
+```
+
+### 2. Explore the analytical pipeline
+
+Open the Jupyter notebook:
+
+```text
+Process_Intelligence_Pipeline.ipynb
+```
+
+Run the notebook in an environment configured with the project's dependencies.
+
+### 3. Run the application
+
+The frontend and backend are located in their respective directories. Use the startup instructions and dependency configuration present in those directories.
+
+> Startup commands and dependencies should be confirmed against the current project files before final submission.
+
+---
+
+## Evaluation and Validation
+
+The project should be evaluated using cases with known process behavior and expected outcomes.
+
+Important validation scenarios include:
+
+- Missing mandatory activities
+- Repeated approvals
+- Rework patterns
+- Legitimate alternative workflows
+- Unexpected activity sequences
+- Duplicate events
+- Missing or malformed timestamps
+- Incomplete cases
+- Events with identical timestamps
+- Event-log row-order changes
+
+The goal is to verify not only whether the system detects abnormalities, but also whether it avoids incorrectly flagging legitimate behavior.
+
+Validation results should be reported using actual test outcomes rather than assumed performance.
+
+---
+
+## Responsible Interpretation
+
+Introvates is intended to support process owners and analysts, not automatically judge employees or determine organizational compliance.
+
+- An absent event is not definitive proof that an activity was not performed.
+- An unusual path is not necessarily an incorrect path.
+- Repeated approvals may be justified.
+- Rework may be necessary.
+- An alternative workflow may represent a better practice.
+- Recommendations require appropriate human review.
+
+The system's findings should be interpreted in the context of available data, process policies, and organizational knowledge.
+
+---
+
+## Limitations
+
+The current prototype and analytical findings have limitations:
+
+- Findings depend on the completeness and accuracy of event logs.
+- Synthetic or benchmark data cannot fully represent real enterprise operations.
+- Detection rules may require adaptation for different domains.
+- Anomalies indicate patterns requiring investigation, not necessarily errors.
+- Financial or time-saving estimates depend on assumptions that must be validated.
+- Performance and generalization should be evaluated before deployment in a real organization.
+
+---
+
+## Future Scope
+
+Potential future development includes:
+
+- Integration with enterprise event-log sources
+- More robust process discovery and conformance analysis
+- Improved contextual classification of deviations
+- Confidence and uncertainty estimation
+- Process-owner feedback and approval workflows
+- Interactive process visualization
+- Scenario-based process optimization
+- Quantified improvement analysis
+- SOP versioning and change tracking
+- Broader evaluation across different process domains
+
+---
+
+## Team
+
+**Team Introvates**
+
+Building a more transparent, evidence-driven approach to process intelligence and workflow improvement.
+
+---
+
+## Project Vision
+
+> **Don't just monitor the process people were told to follow. Discover the process they actually follow, understand why it exists, and help organizations improve it.**
+
+Introvates aims to transform process data into actionable intelligence—helping organizations discover hidden workflows, identify meaningful inefficiencies, and evolve their processes based on evidence.
