@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { ArrowDownUp, ChevronLeft, ChevronRight, FlaskConical, RotateCcw } from 'lucide-react'
+import { ArrowDownUp, ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
-import type { MlCaseScoreItem } from '../api/types'
 import { computeCaseBadges } from '../components/domain/caseBadges'
 import { CaseDetailDrawer } from '../components/domain/CaseDetailDrawer'
 import { getFindingLabel } from '../components/domain/findingDisplay'
@@ -11,7 +10,6 @@ import { Card } from '../components/ui/Card'
 import { useCases, type CasesQueryParams } from '../hooks/useCaseHooks'
 import { useDeviations } from '../hooks/useFlowHooks'
 import { useKpis } from '../hooks/useMetricsHooks'
-import { useMlScores, useMlStatus } from '../hooks/useMlHooks'
 import { formatMinutesCompact } from '../utils/format'
 
 function toggleCsvToken(current: string[], token: string): string[] {
@@ -51,8 +49,6 @@ export function Cases() {
   const [selectedCaseId, setSelectedCaseId] = useState<string | null>(
     searchParams.get('caseId'),
   )
-  const [showMlSecondOpinion, setShowMlSecondOpinion] = useState(false)
-  const [mlFilter, setMlFilter] = useState<'all' | 'flagged' | 'ml_only'>('all')
 
   useEffect(() => {
     const spSearch = searchParams.get('search')
@@ -85,12 +81,6 @@ export function Cases() {
 
   const kpisQuery = useKpis()
   const deviationsQuery = useDeviations()
-  const mlStatusQuery = useMlStatus()
-  const mlFeatureAvailable = Boolean(mlStatusQuery.data?.enabled)
-  const mlScoresQuery = useMlScores(
-    mlFeatureAvailable && showMlSecondOpinion,
-    'loaded',
-  )
   const casesQuery = useCases({
     conformance:
       selectedConformances.length > 0
@@ -106,38 +96,8 @@ export function Cases() {
     page_size: 200,
   })
 
-  const mlScoreMap = useMemo(() => {
-    const map = new Map<string, MlCaseScoreItem>()
-    for (const s of mlScoresQuery.data?.scores ?? []) {
-      map.set(s.case_id, s)
-    }
-    return map
-  }, [mlScoresQuery.data])
-
-  const mlFlaggedCount = useMemo(
-    () => (mlScoresQuery.data?.scores ?? []).filter((s) => s.ml_flagged).length,
-    [mlScoresQuery.data],
-  )
-  const mlOnlyCount = useMemo(
-    () =>
-      (mlScoresQuery.data?.scores ?? []).filter(
-        (s) => s.agreement_label === 'ml_only',
-      ).length,
-    [mlScoresQuery.data],
-  )
-
   const casesData = casesQuery.data
-  const rawItems = casesData?.items ?? []
-  const items =
-    mlFeatureAvailable && showMlSecondOpinion && mlFilter !== 'all'
-      ? rawItems.filter((row) => {
-          const sc = mlScoreMap.get(row.case_id)
-          if (!sc) return false
-          return mlFilter === 'ml_only'
-            ? sc.agreement_label === 'ml_only'
-            : sc.ml_flagged
-        })
-      : rawItems
+  const items = casesData?.items ?? []
 
   const rowVirtualizer = useVirtualizer({
     count: items.length,
@@ -194,7 +154,7 @@ export function Cases() {
     <div className="space-y-5">
       <Card
         title="Cases Explorer"
-        subtitle="Virtualized server-filtered table across all domain traces; click any case row for timestamped swimlane forensics."
+        subtitle="Click any case row to view its timeline, bottlenecks, and event log."
         epistemicType="observed fact"
         sampleSize={casesData?.total_items}
         headerRight={
@@ -206,7 +166,7 @@ export function Cases() {
                 setSearchText(e.target.value)
                 setPage(1)
               }}
-              placeholder="Search case, step, finding, attributes..."
+              placeholder="Search case, step, bottleneck, attributes..."
               aria-label="Search cases"
               className="w-60 rounded-xl border border-border bg-bg-card px-3 py-1.5 text-xs"
             />
@@ -256,11 +216,11 @@ export function Cases() {
             })}
           </div>
 
-          {/* Server-Side Finding Type Filter Chips */}
+          {/* Server-Side Bottleneck Type Filter Chips */}
           {findingChips.length > 0 ? (
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="mr-1 text-[11px] font-medium text-text-secondary">
-                Findings:
+                Bottlenecks:
               </span>
               {findingChips.map((f) => {
                 const active = selectedFindings.includes(f.finding_type)
@@ -288,77 +248,6 @@ export function Cases() {
                   </button>
                 )
               })}
-            </div>
-          ) : null}
-
-          {/* Experimental ML Second Opinion Toggle & Filter (never alters benchmark outputs) */}
-          {mlFeatureAvailable ? (
-            <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border/70 pt-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={showMlSecondOpinion}
-                  onClick={() => {
-                    setShowMlSecondOpinion((prev) => {
-                      const next = !prev
-                      if (!next) setMlFilter('all')
-                      return next
-                    })
-                  }}
-                  className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition ${
-                    showMlSecondOpinion
-                      ? 'border-dashed border-purple-500 bg-purple-100/80 font-semibold text-purple-950'
-                      : 'border-border bg-bg-app text-text-secondary hover:text-text-primary'
-                  }`}
-                >
-                  <FlaskConical className="h-3.5 w-3.5" />
-                  <span>Experimental: ML second opinion</span>
-                  <span className="rounded bg-black/10 px-1.5 py-0 text-[10px] uppercase tracking-wide">
-                    {showMlSecondOpinion ? 'ON' : 'OFF'}
-                  </span>
-                </button>
-
-                {showMlSecondOpinion ? (
-                  <>
-                    {(
-                      [
-                        { key: 'all', label: 'All rows' },
-                        {
-                          key: 'flagged',
-                          label: `ML flagged (${mlFlaggedCount})`,
-                        },
-                        {
-                          key: 'ml_only',
-                          label: `ML-only (${mlOnlyCount})`,
-                        },
-                      ] as const
-                    ).map((opt) => (
-                      <button
-                        key={opt.key}
-                        type="button"
-                        onClick={() => setMlFilter(opt.key)}
-                        className={`rounded-full border px-2.5 py-0.5 text-[11px] transition ${
-                          mlFilter === opt.key
-                            ? 'border-purple-500 bg-purple-50 font-semibold text-purple-900'
-                            : 'border-border bg-bg-app text-text-secondary hover:text-text-primary'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </>
-                ) : null}
-              </div>
-              {showMlSecondOpinion && mlScoresQuery.data ? (
-                <span className="text-[11px] text-text-secondary">
-                  Frozen p90 NLL cutoff{' '}
-                  <span className="font-mono font-semibold text-text-primary tabular-nums">
-                    {mlScoresQuery.data.frozen_threshold.toFixed(4)}
-                  </span>{' '}
-                  · secondary signal only (rules unchanged)
-                </span>
-              ) : null}
             </div>
           ) : null}
 
@@ -462,7 +351,7 @@ export function Cases() {
                 <option value="case_id">Case ID</option>
                 <option value="elapsed_minutes">Elapsed Minutes</option>
                 <option value="longest_wait_minutes">Longest Wait</option>
-                <option value="finding_count">Finding Count</option>
+                <option value="finding_count">Bottleneck Count</option>
                 <option value="step_count">Step Count</option>
                 <option value="start_ts">Start Time</option>
                 <option value="conformance">Conformance</option>
@@ -489,7 +378,7 @@ export function Cases() {
         onRetry={() => void casesQuery.refetch()}
         isEmpty={!casesData || items.length === 0}
         emptyTitle="No matching cases"
-        emptyDescription="Adjust or reset the conformance, finding, or status filter chips above."
+        emptyDescription="Adjust or reset the conformance, bottleneck, or status filter chips above."
       >
         {casesData ? (
           <div className="space-y-3">
@@ -588,15 +477,6 @@ export function Cases() {
                                 {b.label}
                               </Badge>
                             ))}
-                            {showMlSecondOpinion && mlScoreMap.get(row.case_id)?.ml_flagged ? (
-                              <Badge tone="purple" className="border-dashed">
-                                <FlaskConical className="h-2.5 w-2.5" />
-                                <span>ML second opinion</span>
-                                <span className="rounded bg-black/10 px-1 py-0 text-[9px] uppercase">
-                                  Exp
-                                </span>
-                              </Badge>
-                            ) : null}
                           </div>
 
                           <div className="text-text-secondary">

@@ -782,7 +782,7 @@ export function BatchUploadPanel({
             {/* 3. Results Table */}
             <Card
               title="3. Per-Case Evaluation Results"
-              subtitle="Click any case row to expand per-finding descriptions, reconciliation gap, and full event_id provenance."
+              subtitle="Click any case row to expand bottleneck details, reconciliation gap, and log row IDs."
               epistemicType="observed fact"
               sampleSize={filteredRows.length}
               headerRight={
@@ -790,7 +790,7 @@ export function BatchUploadPanel({
                   type="search"
                   value={resultFilter}
                   onChange={(e) => setResultFilter(e.target.value)}
-                  placeholder="Filter by case_id, activity, finding..."
+                  placeholder="Filter by case_id, activity, bottleneck..."
                   className="w-56 rounded-xl border border-border bg-bg-app px-3 py-1.5 text-xs text-text-primary focus:border-primary focus:outline-none"
                 />
               }
@@ -808,7 +808,7 @@ export function BatchUploadPanel({
                       <th className="px-3 py-2 font-medium">Status</th>
                       <th className="px-3 py-2 font-medium">Conformance</th>
                       <th className="py-2 pl-3 font-medium">
-                        Findings & Evidence
+                        Bottlenecks & Proof
                       </th>
                     </tr>
                   </thead>

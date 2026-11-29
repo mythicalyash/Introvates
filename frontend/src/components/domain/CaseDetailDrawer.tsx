@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Crosshair, FlaskConical, X } from 'lucide-react'
+import { Crosshair, X } from 'lucide-react'
 import { useCaseDetail } from '../../hooks/useCaseHooks'
-import { useMlScores, useMlStatus } from '../../hooks/useMlHooks'
 import { formatUtcTimestamp } from '../../utils/format'
 import { Badge, EpistemicBadge } from '../ui/Badge'
 import { ErrorState } from '../ui/ErrorState'
@@ -18,19 +17,14 @@ export function CaseDetailDrawer({
   onClose: () => void
 }) {
   const detailQuery = useCaseDetail(caseId)
-  const mlStatusQuery = useMlStatus()
-  const mlEnabled = Boolean(mlStatusQuery.data?.enabled)
-  const mlScoresQuery = useMlScores(Boolean(caseId && mlEnabled), 'loaded')
   const [highlightedIds, setHighlightedIds] = useState<string[]>([])
   const [highlightLabel, setHighlightLabel] = useState<string | null>(null)
   const [activeFindingIdx, setActiveFindingIdx] = useState<number | null>(null)
-  const [showMlDetail, setShowMlDetail] = useState(false)
 
   useEffect(() => {
     setHighlightedIds([])
     setHighlightLabel(null)
     setActiveFindingIdx(null)
-    setShowMlDetail(false)
   }, [caseId])
 
   useEffect(() => {
@@ -51,9 +45,6 @@ export function CaseDetailDrawer({
   const eventById = new Map(
     (detail?.events ?? []).map((ev) => [ev.event_id, ev]),
   )
-  const mlScore = mlEnabled
-    ? mlScoresQuery.data?.scores.find((s) => s.case_id === detail?.case_id) ?? null
-    : null
 
   const toggleHighlight = (eids: string[], label: string, fIdx?: number) => {
     if (fIdx !== undefined && activeFindingIdx === fIdx) {
@@ -95,7 +86,7 @@ export function CaseDetailDrawer({
               Case Forensics — <span className="font-mono">{caseId}</span>
             </h2>
             <p className="mt-0.5 text-xs text-text-secondary">
-              Resource swimlane, SOP path diff, evidence-highlighted findings, engine trace, and API narrative
+              Timeline by person, bottlenecks, standard vs actual path, and event log
             </p>
           </div>
           <button
@@ -127,79 +118,15 @@ export function CaseDetailDrawer({
                     </Badge>
                   ))}
                   <Badge tone="neutral">{detail.conformance.conformance}</Badge>
-                  {mlScore ? (
-                    <button
-                      type="button"
-                      onClick={() => setShowMlDetail((v) => !v)}
-                      title="Experimental secondary GRU sequence autoencoder score; click to inspect reconstruction error"
-                      className="inline-flex cursor-pointer items-center gap-1"
-                    >
-                      <Badge
-                        tone={mlScore.ml_flagged ? 'purple' : 'neutral'}
-                        className="border-dashed"
-                      >
-                        <FlaskConical className="h-3 w-3" />
-                        <span>
-                          ML second opinion:{' '}
-                          {mlScore.ml_flagged ? 'Flagged' : 'Normal'}
-                        </span>
-                        <span className="ml-0.5 rounded bg-black/10 px-1 py-0 text-[9px] uppercase tracking-wide">
-                          Experimental
-                        </span>
-                      </Badge>
-                    </button>
-                  ) : null}
                   <span className="ml-auto font-mono text-sm font-semibold tabular-nums text-text-primary">
                     {detail.trace.elapsed_minutes} min
                   </span>
                 </div>
 
-                {mlScore && showMlDetail ? (
-                  <div className="rounded-xl border border-dashed border-purple-300 bg-purple-50/55 p-3 text-[11px] text-purple-950">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-semibold">
-                        ML Second Opinion Readout (Experimental · Read-Only)
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        <Badge tone="purple">{mlScore.agreement_label ?? 'scored'}</Badge>
-                        <EpistemicBadge epistemicType={mlScore.epistemic_type} />
-                      </div>
-                    </div>
-                    <p className="mt-1 text-text-secondary">
-                      Sequence reconstruction NLL{' '}
-                      <span className="font-mono font-semibold text-text-primary tabular-nums">
-                        {mlScore.recon_error.toFixed(4)}
-                      </span>{' '}
-                      vs frozen p90 cutoff{' '}
-                      <span className="font-mono font-semibold text-text-primary tabular-nums">
-                        {mlScore.frozen_threshold.toFixed(4)}
-                      </span>{' '}
-                      (normal cohort percentile:{' '}
-                      <span className="font-mono tabular-nums">
-                        {(mlScore.percentile_rank * 100).toFixed(0)}%
-                      </span>
-                      ).
-                    </p>
-                    {mlScore.top_anomalous_steps.length > 0 ? (
-                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                        <span className="text-text-secondary">Top unexpected step(s):</span>
-                        {mlScore.top_anomalous_steps.map((st) => (
-                          <Badge key={`${st.position}-${st.activity}`} tone="neutral">
-                            #{st.position} {st.activity} (NLL {st.token_nll.toFixed(2)})
-                          </Badge>
-                        ))}
-                      </div>
-                    ) : null}
-                    <p className="mt-1.5 text-[10px] text-text-secondary">
-                      Secondary neural signal trained on public conformant sequences; never alters conformance rules, KPIs, or benchmarks.
-                    </p>
-                  </div>
-                ) : null}
-
                 <div className="grid gap-2 text-[11px] sm:grid-cols-2">
                   <div className="rounded-xl border border-border bg-bg-card px-3 py-2">
                     <div className="text-[10px] uppercase tracking-wide text-text-muted">
-                      Exact Elapsed Span
+                      Total Case Time
                     </div>
                     <div className="mt-0.5 font-mono font-medium text-text-primary tabular-nums">
                       {detail.trace.elapsed_minutes} minutes
@@ -212,7 +139,7 @@ export function CaseDetailDrawer({
 
                   <div className="rounded-xl border border-border bg-bg-card px-3 py-2">
                     <div className="text-[10px] uppercase tracking-wide text-text-muted">
-                      Longest Wait (Engine Output)
+                      Longest Wait Time
                     </div>
                     {detail.trace.longest_wait ? (
                       <button
@@ -277,11 +204,11 @@ export function CaseDetailDrawer({
                 onSelectSegment={(eids, lbl) => toggleHighlight(eids, lbl)}
               />
 
-              {/* (3) Findings List with click-to-highlight evidence */}
+              {/* (3) Bottlenecks List with click-to-highlight evidence */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <h4 className="text-xs font-semibold uppercase tracking-wide text-text-secondary">
-                    Evidence-Backed Findings ({detail.conformance.findings.length})
+                    Bottlenecks ({detail.conformance.findings.length})
                   </h4>
                   {highlightedIds.length > 0 ? (
                     <button
@@ -300,7 +227,7 @@ export function CaseDetailDrawer({
 
                 {detail.conformance.findings.length === 0 ? (
                   <div className="rounded-xl border border-border bg-bg-app/50 p-3 text-xs text-text-secondary">
-                    Zero structural conformance or queue-delay findings flagged for this case.
+                    No bottlenecks or delays found for this case.
                   </div>
                 ) : (
                   detail.conformance.findings.map((f, idx) => {
@@ -483,10 +410,13 @@ export function CaseDetailDrawer({
                     const text =
                       p.startsWith('Detected ') &&
                       detail.conformance.findings.length > 0
-                        ? `Found ${detail.conformance.findings.length} issue(s): ${detail.conformance.findings
+                        ? `Bottlenecks (${detail.conformance.findings.length}): ${detail.conformance.findings
                             .map((f) => formatFindingForDisplay(f).reason)
                             .join(' ')}`
-                        : p
+                        : p ===
+                            'Zero conformance or frozen-baseline queue delay findings recorded for this case.'
+                          ? 'No bottlenecks or delays recorded for this case.'
+                          : p
                     return <p key={idx}>{text}</p>
                   })}
                 </div>
