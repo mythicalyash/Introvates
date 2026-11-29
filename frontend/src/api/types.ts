@@ -241,6 +241,8 @@ export interface BottleneckEntry {
   baseline_p90_wait_minutes: number | null
   example_case_ids: string[]
   event_ids: string[]
+  insufficient_evidence?: boolean
+  evidence_note?: string | null
   epistemic_type: string
 }
 

@@ -203,6 +203,9 @@ describe('Frontend smoke tests across all 8 pages and 4 real PS-03 domains', () 
                 cycle_time: { median_elapsed_minutes: number }
               }
               expect(text).toContain('Process Debt')
+              expect(text).toContain('Bottleneck Analysis')
+              expect(text).toContain('Total Queue Wait')
+              expect(text).toContain('Missing Controls & Alerts')
               expect(text).toContain(
                 Math.round(kpis.cycle_time.median_elapsed_minutes).toString().slice(0, 2),
               )

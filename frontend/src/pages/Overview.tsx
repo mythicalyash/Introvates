@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { Pencil } from 'lucide-react'
 import { ArcGaugeCard } from '../components/charts/ArcGaugeCard'
+import { BottleneckAnalysisCard } from '../components/charts/BottleneckAnalysisCard'
 import { BottleneckStripCard } from '../components/charts/BottleneckStripCard'
 import { HealthRadarCard } from '../components/charts/HealthRadarCard'
 import { OutcomeDonutCard } from '../components/charts/OutcomeDonutCard'
@@ -32,7 +33,7 @@ export function Overview() {
   const kpisQuery = useKpis()
   const radarQuery = useHealthRadar()
   const trendsQuery = useTrends()
-  const bottlenecksQuery = useBottlenecks(3)
+  const bottlenecksQuery = useBottlenecks()
   const heatmapQuery = useVolumeHeatmap('weekday_hour', heatmapMetric)
   const updateAssumptions = useUpdateAssumptions()
 
@@ -466,6 +467,18 @@ export function Overview() {
         isLoading={bottlenecksQuery.isLoading}
         error={bottlenecksQuery.error}
         onRetry={() => void bottlenecksQuery.refetch()}
+      />
+
+      {/* Row 5: Full Bottleneck Analysis Box (wait vs active, transitions, rework, controls, actors) */}
+      <BottleneckAnalysisCard
+        bottlenecksData={bottlenecks}
+        kpis={kpis}
+        isLoading={bottlenecksQuery.isLoading || kpisQuery.isLoading}
+        error={bottlenecksQuery.error ?? kpisQuery.error}
+        onRetry={() => {
+          void bottlenecksQuery.refetch()
+          void kpisQuery.refetch()
+        }}
       />
     </div>
   )
