@@ -124,7 +124,9 @@ export function Cases() {
       ]
     : []
 
-  const findingChips = deviationsQuery.data?.by_finding_type ?? []
+  const findingChips = (deviationsQuery.data?.by_finding_type ?? []).filter(
+    (f) => f.distinct_cases > 0 || selectedFindings.includes(f.finding_type),
+  )
   const caseCounts = kpisQuery.data?.case_counts
 
   const resetFilters = () => {
