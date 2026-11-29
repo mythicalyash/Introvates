@@ -5,12 +5,12 @@ a feature you did not actually ship (e.g. Copilot, ML second opinion).
 Then delete this comment.
 -->
 
-# [Product Name]: See How Work Actually Happens
+ See How Work Actually Happens
 
 **INNOVEDAM 2026 · The Intelligent Enterprise · PS-03 "The Unwritten Process"**
-Team: [Team Name] · Primary domain: [Client Delivery / Procure-to-Pay / IT Incident / Employee Onboarding]
+Team: Introvates · Primary domain: [Client Delivery / Procure-to-Pay / IT Incident / Employee Onboarding]
 
-[Product Name] reconstructs how work really flows from raw event logs, compares it against the documented SOP and its authorized alternatives, finds hidden rework, queues and skipped controls, separates risky deviations from genuine improvements, and quantifies what fixing them is worth. Every finding links to the exact events that prove it.
+reconstructs how work really flows from raw event logs, compares it against the documented SOP and its authorized alternatives, finds hidden rework, queues and skipped controls, separates risky deviations from genuine improvements, and quantifies what fixing them is worth. Every finding links to the exact events that prove it.
 
 ---
 
